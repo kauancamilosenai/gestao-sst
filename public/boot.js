@@ -22,6 +22,7 @@ async function request(path, options = {}) {
 
 function enterApp(user) {
   loggedInUser = user;
+  document.body.dataset.userRole = user.role;
   authScreen.hidden = true;
   appShell.hidden = false;
   demoBanner.hidden = false;
@@ -82,6 +83,7 @@ document.addEventListener('click', async (event) => {
   if (action === 'add-user') openAddUserDialog();
   if (action === 'manage-users') openUserManagementDialog();
   if (action === 'delete-user') deleteUser(event.target.closest('[data-user-id]')?.dataset.userId, event.target.closest('[data-user-id]'));
+  if (action === 'save-user-role') saveUserRole(event.target.closest('[data-user-id]')?.dataset.userId, event.target.closest('[data-user-id]'));
   if (action === 'change-password') openChangePasswordDialog();
   if (event.target.matches('[data-close-auth-dialog]')) authDialogRoot.innerHTML = '';
 });
@@ -93,8 +95,8 @@ async function openUserManagementDialog() {
     authDialogRoot.innerHTML = `<div class="auth-dialog-backdrop" data-close-auth-dialog><section class="auth-dialog" aria-labelledby="users-title">
       <button class="auth-dialog-close" type="button" aria-label="Fechar" data-close-auth-dialog>×</button>
       <p class="auth-eyebrow">ACESSO DA EQUIPE</p><h2 id="users-title">Contas do sistema</h2>
-      <p class="auth-description">Excluir uma conta encerra as sessões dessa pessoa.</p>
-      <div class="user-management-list">${users.map((user) => `<div class="user-management-row"><span><strong>${escapeHtml(user.full_name)}</strong><small>${escapeHtml(user.email)} · ${user.role === 'admin' ? 'Administrador' : 'Usuário'}${user.id === loggedInUser?.id ? ' · Você' : ''}</small></span>${user.id === loggedInUser?.id ? '' : `<button class="button button-danger button-small" type="button" data-auth-action="delete-user" data-user-id="${user.id}">Excluir</button>`}</div>`).join('') || '<p class="auth-description">Nenhuma conta encontrada.</p>'}</div>
+      <p class="auth-description">Defina o nível de acesso de cada pessoa.</p>
+      <div class="user-management-list">${users.map((user) => `<div class="user-management-row"><span><strong>${escapeHtml(user.full_name)}</strong><small>${escapeHtml(user.email)}${user.id === loggedInUser?.id ? ' · Você (administrador)' : ''}</small><select aria-label="Nível de acesso de ${escapeHtml(user.full_name)}" data-user-role-select ${user.id === loggedInUser?.id ? 'disabled' : ''}><option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Administrador</option><option value="manager" ${user.role === 'manager' ? 'selected' : ''}>Gestor</option><option value="viewer" ${user.role === 'viewer' ? 'selected' : ''}>Consulta</option></select></span>${user.id === loggedInUser?.id ? '' : `<div class="user-management-actions"><button class="button button-light button-small" type="button" data-auth-action="save-user-role" data-user-id="${user.id}">Salvar nível</button><button class="button button-danger button-small" type="button" data-auth-action="delete-user" data-user-id="${user.id}">Excluir</button></div>`}</div>`).join('') || '<p class="auth-description">Nenhuma conta encontrada.</p>'}</div>
     </section></div>`;
   } catch (error) {
     authDialogRoot.innerHTML = `<div class="auth-dialog-backdrop" data-close-auth-dialog><section class="auth-dialog"><button class="auth-dialog-close" type="button" aria-label="Fechar" data-close-auth-dialog>×</button><h2>Contas do sistema</h2><p class="auth-error">${escapeHtml(error.message || 'Não foi possível carregar as contas.')}</p></section></div>`;
@@ -113,15 +115,29 @@ async function deleteUser(id, button) {
   }
 }
 
+async function saveUserRole(id, button) {
+  const role = button?.closest('.user-management-row')?.querySelector('[data-user-role-select]')?.value;
+  const label = { admin: 'Administrador', manager: 'Gestor', viewer: 'Consulta' }[role];
+  if (!id || !role || !window.confirm(`Alterar o nível desta conta para “${label}”?`)) return;
+  try {
+    await request(`/auth/users/${id}`, { method: 'PATCH', body: { role } });
+    await openUserManagementDialog();
+    window.showToast?.('Nível de acesso atualizado.');
+  } catch (error) {
+    window.alert(error.message || 'Não foi possível alterar o nível de acesso.');
+  }
+}
+
 function openAddUserDialog() {
   authDialogRoot.innerHTML = `<div class="auth-dialog-backdrop" data-close-auth-dialog>
     <form class="auth-dialog" id="add-user-form" aria-labelledby="add-user-title">
       <button class="auth-dialog-close" type="button" aria-label="Fechar" data-close-auth-dialog>×</button>
       <p class="auth-eyebrow">ACESSO DA EQUIPE</p><h2 id="add-user-title">Adicionar usuário</h2>
-      <p class="auth-description">A nova conta terá acesso completo aos mesmos cadastros.</p>
+      <p class="auth-description">Escolha o nível de acesso da nova conta.</p>
       <label for="new-user-name">Nome</label><input id="new-user-name" name="fullName" autocomplete="name" required />
       <label for="new-user-email">E-mail</label><input id="new-user-email" name="email" type="email" autocomplete="email" required />
       <label for="new-user-password">Senha inicial</label><input id="new-user-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required />
+      <label for="new-user-role">Nível de acesso</label><select id="new-user-role" name="role"><option value="viewer" selected>Consulta</option><option value="manager">Gestor</option><option value="admin">Administrador</option></select>
       <small class="auth-help">Use pelo menos 12 caracteres e entregue a senha por um canal privado.</small>
       <p class="auth-error" id="add-user-error" role="alert"></p><button class="auth-submit" type="submit">Criar conta</button>
     </form></div>`;
@@ -136,7 +152,7 @@ function openAddUserDialog() {
     errorBox.textContent = '';
     try {
       await request('/auth/users', { method: 'POST', body: {
-        fullName: formData.get('fullName'), email: formData.get('email'), password: formData.get('password'),
+        fullName: formData.get('fullName'), email: formData.get('email'), password: formData.get('password'), role: formData.get('role'),
       } });
       authDialogRoot.innerHTML = '';
       window.showToast?.('Conta criada. Entregue a senha inicial por um canal privado.');

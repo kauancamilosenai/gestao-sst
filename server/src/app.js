@@ -14,6 +14,10 @@ app.use(express.static(frontendDir));
 
 const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
+const requireRole = (...roles) => (req, res, next) => {
+  if (!roles.includes(req.user?.role)) return res.status(403).json({ error: 'Seu nível de acesso não permite essa ação.' });
+  next();
+};
 const audit = (client, type, id, action, details = {}) => client.query(
   'INSERT INTO audit_log(entity_type, entity_id, action, details) VALUES($1,$2,$3,$4)', [type, id, action, details]);
 
@@ -46,7 +50,7 @@ app.get('/api/contractors', asyncRoute(async (req, res) => {
   res.json(result.rows);
 }));
 
-app.post('/api/contractors', asyncRoute(async (req, res) => {
+app.post('/api/contractors', requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
   const { name, cnpj = null } = req.body;
   if (!name?.trim()) throw bad('Informe o nome da empreiteira.');
   const result = await withTransaction(async (client) => {
@@ -56,7 +60,7 @@ app.post('/api/contractors', asyncRoute(async (req, res) => {
   res.status(201).json(result);
 }));
 
-app.delete('/api/contractors/:id', asyncRoute(async (req, res) => {
+app.delete('/api/contractors/:id', requireRole('admin'), asyncRoute(async (req, res) => {
   const result = await withTransaction(async (client) => {
     const { rows: [company] } = await client.query('SELECT id,name FROM contractors WHERE id=$1 FOR UPDATE', [req.params.id]);
     if (!company) return null;
@@ -75,7 +79,7 @@ app.delete('/api/contractors/:id', asyncRoute(async (req, res) => {
   res.json(result);
 }));
 
-app.patch('/api/contractors/:id/status', asyncRoute(async (req, res) => {
+app.patch('/api/contractors/:id/status', requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
   const { status } = req.body;
   if (!['active', 'inactive'].includes(status)) throw bad('Status deve ser active ou inactive.');
   const result = await withTransaction(async (client) => {
@@ -112,7 +116,7 @@ app.get('/api/employees/:id', asyncRoute(async (req, res) => {
   res.json(row);
 }));
 
-app.post('/api/employees', asyncRoute(async (req, res) => {
+app.post('/api/employees', requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
   const { contractorId, fullName, jobTitle = '', birthDate = null } = req.body;
   if (!contractorId || !fullName?.trim()) throw bad('Informe empreiteira e nome completo.');
   if (birthDate && !isISODate(birthDate)) throw bad('Data de nascimento inválida (use AAAA-MM-DD).');
@@ -127,7 +131,7 @@ app.post('/api/employees', asyncRoute(async (req, res) => {
   res.status(201).json(row);
 }));
 
-app.delete('/api/employees/:id', asyncRoute(async (req, res) => {
+app.delete('/api/employees/:id', requireRole('admin'), asyncRoute(async (req, res) => {
   const result = await withTransaction(async (client) => {
     const { rows: [employee] } = await client.query('SELECT id,full_name FROM employees WHERE id=$1 FOR UPDATE', [req.params.id]);
     if (!employee) return null;
@@ -143,7 +147,7 @@ app.delete('/api/employees/:id', asyncRoute(async (req, res) => {
   res.json(result);
 }));
 
-app.patch('/api/employees/:id/status', asyncRoute(async (req, res) => {
+app.patch('/api/employees/:id/status', requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
   const { status } = req.body;
   if (!['active', 'inactive'].includes(status)) throw bad('Status deve ser active ou inactive.');
   const result = await withTransaction(async (client) => {
@@ -164,7 +168,7 @@ app.patch('/api/employees/:id/status', asyncRoute(async (req, res) => {
   res.json(result);
 }));
 
-app.post('/api/employees/:id/transfer', asyncRoute(async (req, res) => {
+app.post('/api/employees/:id/transfer', requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
   const { contractorId } = req.body;
   if (!contractorId) throw bad('Informe a empreiteira de destino.');
   const employee = await withTransaction(async (client) => {
@@ -194,7 +198,7 @@ app.get('/api/employees/:id/documents', asyncRoute(async (req, res) => {
   res.json(rows);
 }));
 
-app.post('/api/employees/:id/documents', asyncRoute(async (req, res) => {
+app.post('/api/employees/:id/documents', requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
   const { documentType, issueDate, expiresOn, driveFileName = null, driveUrl = null, isTraining = false } = req.body;
   if (!documentType?.trim() || !isISODate(issueDate)) throw bad('Informe tipo de documento e data de emissão válida.');
   if (expiresOn && !isISODate(expiresOn)) throw bad('Data de validade inválida (use AAAA-MM-DD).');
@@ -212,7 +216,7 @@ app.post('/api/employees/:id/documents', asyncRoute(async (req, res) => {
   res.status(201).json(row);
 }));
 
-app.patch('/api/documents/:id/expiry', asyncRoute(async (req, res) => {
+app.patch('/api/documents/:id/expiry', requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
   const { expiresOn } = req.body;
   if (!isISODate(expiresOn)) throw bad('Informe uma data válida (AAAA-MM-DD).');
   const result = await withTransaction(async (client) => {
@@ -223,7 +227,7 @@ app.patch('/api/documents/:id/expiry', asyncRoute(async (req, res) => {
   res.json(result);
 }));
 
-app.delete('/api/documents/:id', asyncRoute(async (req, res) => {
+app.delete('/api/documents/:id', requireRole('admin'), asyncRoute(async (req, res) => {
   const result = await withTransaction(async (client) => {
     const { rows: [document] } = await client.query('SELECT id,document_type FROM documents WHERE id=$1 FOR UPDATE', [req.params.id]);
     if (!document) return null;
@@ -250,7 +254,7 @@ app.get('/api/dashboard', asyncRoute(async (_req, res) => {
   res.json({ ...summary, training_counts_by_month: trainings });
 }));
 
-app.get('/api/audit', asyncRoute(async (req, res) => {
+app.get('/api/audit', requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM audit_log WHERE ($1::text IS NULL OR entity_type=$1) AND ($2::uuid IS NULL OR entity_id=$2) ORDER BY created_at DESC LIMIT 200', [req.query.entityType || null, req.query.entityId || null]);
   res.json(rows);
 }));

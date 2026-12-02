@@ -131,6 +131,31 @@ export function registerAuthRoutes(app, asyncRoute, bad) {
     res.json(rows);
   }));
 
+  app.patch('/api/auth/users/:id', asyncRoute(async (req, res) => {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Somente administradores podem gerenciar contas.' });
+    const { role } = req.body;
+    if (!['admin', 'manager', 'viewer'].includes(role)) throw bad('Selecione um nível de acesso válido.');
+    if (req.params.id === req.user.id && role !== 'admin') {
+      return res.status(400).json({ error: 'Você não pode remover o próprio acesso de administrador.' });
+    }
+    const result = await withTransaction(async (client) => {
+      const { rows: [target] } = await client.query('SELECT id,role FROM app_users WHERE id=$1 FOR UPDATE', [req.params.id]);
+      if (!target) return 'missing';
+      if (target.role === 'admin' && role !== 'admin') {
+        const { rows: [count] } = await client.query("SELECT count(*)::int AS total FROM app_users WHERE role='admin' AND active=true");
+        if (count.total <= 1) return 'last-admin';
+      }
+      await client.query('UPDATE app_users SET role=$1 WHERE id=$2', [role, target.id]);
+      await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
+        'user', target.id, 'role_changed', { from: target.role, to: role },
+      ]);
+      return 'updated';
+    });
+    if (result === 'missing') return res.status(404).json({ error: 'Conta não encontrada.' });
+    if (result === 'last-admin') return res.status(400).json({ error: 'Não é possível remover o último administrador.' });
+    res.sendStatus(204);
+  }));
+
   app.delete('/api/auth/users/:id', asyncRoute(async (req, res) => {
     if (req.user.role !== 'admin') return res.status(403).json({ error: 'Somente administradores podem gerenciar contas.' });
     if (req.params.id === req.user.id) return res.status(400).json({ error: 'Não é possível excluir a própria conta.' });
@@ -157,12 +182,14 @@ export function registerAuthRoutes(app, asyncRoute, bad) {
     const email = String(req.body.email || '').trim().toLowerCase();
     const fullName = String(req.body.fullName || '').trim();
     const password = String(req.body.password || '');
+    const role = String(req.body.role || 'viewer');
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad('Informe um e-mail válido.');
     if (!fullName) throw bad('Informe o nome da pessoa.');
     if (password.length < 12 || password.length > 128) throw bad('A senha deve ter entre 12 e 128 caracteres.');
+    if (!['admin', 'manager', 'viewer'].includes(role)) throw bad('Selecione um nível de acesso válido.');
     const passwordHash = await hashPassword(password);
     try {
-      const { rows: [user] } = await pool.query("INSERT INTO app_users(email,full_name,password_hash,role) VALUES($1,$2,$3,'user') RETURNING id,email,full_name,role", [email, fullName, passwordHash]);
+      const { rows: [user] } = await pool.query('INSERT INTO app_users(email,full_name,password_hash,role) VALUES($1,$2,$3,$4) RETURNING id,email,full_name,role', [email, fullName, passwordHash, role]);
       res.status(201).json({ id: user.id, email: user.email, fullName: user.full_name });
     } catch (error) {
       if (error.code === '23505') throw bad('Já existe um usuário com esse e-mail.');

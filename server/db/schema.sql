@@ -5,11 +5,24 @@ CREATE TABLE IF NOT EXISTS app_users (
   email text NOT NULL,
   full_name text NOT NULL,
   password_hash text NOT NULL,
-  role text NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user')),
+  role text NOT NULL DEFAULT 'viewer',
   active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-ALTER TABLE app_users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user'));
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'viewer';
+ALTER TABLE app_users ALTER COLUMN role SET DEFAULT 'viewer';
+DO $$
+DECLARE role_constraint text;
+BEGIN
+  SELECT pg_get_constraintdef(oid) INTO role_constraint
+  FROM pg_constraint
+  WHERE conrelid='app_users'::regclass AND conname='app_users_role_check';
+  IF role_constraint IS NULL OR role_constraint NOT LIKE '%manager%' OR role_constraint NOT LIKE '%viewer%' THEN
+    ALTER TABLE app_users DROP CONSTRAINT IF EXISTS app_users_role_check;
+    UPDATE app_users SET role='manager' WHERE role='user';
+    ALTER TABLE app_users ADD CONSTRAINT app_users_role_check CHECK (role IN ('admin', 'manager', 'viewer'));
+  END IF;
+END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS app_users_email_lower_idx ON app_users (lower(email));
 
 CREATE TABLE IF NOT EXISTS app_sessions (

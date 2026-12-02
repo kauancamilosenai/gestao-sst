@@ -6,13 +6,13 @@
 .auth-card h1,.auth-dialog h2{margin:0;text-align:center;color:#26392d;font-size:24px;letter-spacing:-.7px}
 .auth-description{margin:8px 0 22px;text-align:center;color:#89958c;font-size:12px;line-height:1.55}
 .auth-card label,.auth-dialog label{display:block;margin:14px 0 6px;color:#5c6a60;font-size:11px;font-weight:700}
-.auth-card input,.auth-dialog input{width:100%;height:42px;border:1px solid #dfe7df;border-radius:8px;background:#fff;padding:0 11px;color:#344239;font-size:13px;outline:none}
-.auth-card input:focus,.auth-dialog input:focus{border-color:#7aa183;box-shadow:0 0 0 3px #eaf3e9}
+.auth-card input,.auth-dialog input,.auth-dialog select{width:100%;height:42px;border:1px solid #dfe7df;border-radius:8px;background:#fff;padding:0 11px;color:#344239;font-size:13px;outline:none}
+.auth-card input:focus,.auth-dialog input:focus,.auth-dialog select:focus{border-color:#7aa183;box-shadow:0 0 0 3px #eaf3e9}
 .auth-submit{width:100%;height:42px;margin-top:11px;border:0;border-radius:8px;background:#256044;color:#fff;font-size:12px;font-weight:750}
 .auth-submit:hover{background:#194c36}.auth-submit:disabled{cursor:wait}
 .auth-help{display:block;margin-top:15px;text-align:center;color:#9aa39c;font-size:10px;line-height:1.5}
 .auth-error{min-height:16px;margin:8px 0 0;color:#b8493e;font-size:11px;line-height:1.4}
-.user-management-list{display:grid;gap:8px;margin-top:16px}.user-management-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px;border:1px solid #e8eee8;border-radius:8px}.user-management-row>span{display:grid;gap:3px;min-width:0}.user-management-row strong{overflow:hidden;color:#35463a;font-size:11px;text-overflow:ellipsis}.user-management-row small{overflow:hidden;color:#849087;font-size:9px;text-overflow:ellipsis}
+.user-management-list{display:grid;gap:8px;margin-top:16px}.user-management-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px;border:1px solid #e8eee8;border-radius:8px}.user-management-row>span{display:grid;gap:3px;min-width:0;flex:1}.user-management-row strong{overflow:hidden;color:#35463a;font-size:11px;text-overflow:ellipsis}.user-management-row small{overflow:hidden;color:#849087;font-size:9px;text-overflow:ellipsis}.user-management-row select{height:32px;margin-top:5px;font-size:10px}.user-management-actions{display:flex;gap:6px}
 .account-button{white-space:nowrap}
 .auth-dialog-backdrop{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:16px;background:rgba(24,38,29,.43);backdrop-filter:blur(2px)}
 .auth-dialog{max-height:calc(100vh - 32px);overflow:auto}

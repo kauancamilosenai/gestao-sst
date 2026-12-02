@@ -11,7 +11,8 @@ Sistema de gestão de empreiteiras, colaboradores, histórico de vínculos e doc
 - Registro básico de auditoria das operações feitas pela API.
 - Login individual com sessão em cookie HttpOnly, SameSite Strict e expiração após 8 horas.
 - Troca da própria senha; a alteração encerra as outras sessões da conta.
-- Criação de contas pela pessoa autenticada; todos os usuários têm acesso completo, conforme a regra atual do projeto.
+- Níveis de acesso Administrador, Gestor e Consulta, verificados também pela API. Administradores gerenciam contas e excluem registros; Gestores criam e atualizam cadastros; Consulta só visualiza dados.
+- Criação e gerenciamento de contas somente por administradores; novas contas começam como Consulta.
 
 ## Requisitos locais
 
@@ -59,9 +60,9 @@ O repositório inclui o ponto de entrada Express do Vercel e publica as funçõe
 
 Não coloque esses valores no GitHub nem os envie por mensagem. O Vercel mantém os segredos nas configurações do projeto.
 
-Na primeira chamada da API após o deploy, o servidor cria as tabelas e a conta inicial a partir das variáveis `ADMIN_*`. Entre no domínio do seu projeto Vercel com esse e-mail e senha; depois use **Adicionar usuário** para cadastrar a equipe.
+Na primeira chamada da API após o deploy, o servidor cria as tabelas e a conta inicial a partir das variáveis `ADMIN_*`. Entre no domínio do seu projeto Vercel com esse e-mail e senha; depois use **Adicionar usuário** para cadastrar a equipe e escolher o nível de acesso.
 
-> O aplicativo não manda convites nem oferece recuperação de senha por e-mail. Entregue a senha inicial por canal privado; cada pessoa pode trocá-la depois do login. Todos os usuários cadastrados podem criar outras contas e têm permissões iguais.
+> O aplicativo não manda convites nem oferece recuperação de senha por e-mail. Entregue a senha inicial por canal privado; cada pessoa pode trocá-la depois do login. Somente administradores podem criar contas e alterar níveis de acesso.
 
 ### Dados e backup
 
@@ -81,7 +82,7 @@ Datas da API usam `AAAA-MM-DD`. Ao criar documento, omitir `expiresOn` calcula d
 
 ## Próximas melhorias
 
-- Papéis e permissões por função, gestão/desativação de contas e recuperação de senha.
+- Gestão/desativação de contas e recuperação de senha.
 - Integração OAuth com Google Drive para armazenar documentos; hoje a API guarda metadados e links.
 - Automatização dos e-mails de vencimento.
 - Migração manual e deliberada dos registros locais, caso seja autorizada no futuro.
