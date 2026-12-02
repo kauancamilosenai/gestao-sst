@@ -93,9 +93,6 @@ function setMobileNav(open) {
   menuButton.setAttribute('aria-label', open ? 'Fechar menu' : 'Abrir menu');
 }
 
-const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, (char) => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-}[char]));
 const companyById = (id) => data.companies.find((company) => company.id === id);
 const employeeById = (id) => data.employees.find((employee) => employee.id === id);
 const companyName = (id) => companyById(id)?.name || 'Sem empreiteira';
