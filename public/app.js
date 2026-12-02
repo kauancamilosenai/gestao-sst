@@ -293,7 +293,7 @@ function renderCompanyPage(company) {
   const inactiveCount = data.employees.filter((employee) => employee.companyId === company.id && employee.status === 'inactive').length;
   const documentCount = data.documents.filter((document) => employeeById(document.employeeId)?.companyId === company.id).length;
   return `<div class="record-page">
-    <div class="record-toolbar"><button class="text-button" data-action="back-to-record-list">← Voltar para empreiteiras</button><button class="button button-light" data-action="quick-company" data-id="${company.id}">◫ Prévia rápida</button></div>
+    <div class="record-toolbar"><button class="text-button" data-action="back-to-record-list">← Voltar para empreiteiras</button><button class="button button-light" data-action="quick-company" data-id="${company.id}">◫ Prévia rápida</button><button class="button button-danger" data-action="delete-company" data-id="${company.id}">Excluir empreiteira</button></div>
     <section class="surface record-hero"><span class="company-avatar record-avatar">${initials(company.name)}</span><div class="record-identity"><span class="eyebrow">EMPREITEIRA</span><h2>${escapeHtml(company.name)}</h2><p>CNPJ ${escapeHtml(company.cnpj || 'não informado')} · ${documentCount} documentos cadastrados</p><span class="pill ${company.status}">${statusText(company.status)}</span></div><button class="button ${company.status === 'active' ? 'button-danger' : 'button-primary'}" data-action="toggle-company-status" data-id="${company.id}">${company.status === 'active' ? 'Desligar empreiteira' : 'Reativar empreiteira'}</button></section>
     <div class="record-stat-grid"><article class="surface record-stat"><span>COLABORADORES ATIVOS</span><strong>${activeCount}</strong></article><article class="surface record-stat"><span>COLABORADORES DESLIGADOS</span><strong>${inactiveCount}</strong></article><article class="surface record-stat"><span>DOCUMENTOS ARQUIVADOS</span><strong>${documentCount}</strong></article></div>
     <section class="surface record-section"><div class="section-heading"><div><h2>Colaboradores</h2><p>Escolha entre acesso rápido ou ficha completa para cada pessoa.</p></div><button class="button button-light" data-action="drive-info">↗ Pasta no Drive</button></div>
@@ -315,7 +315,7 @@ function renderEmployeePage(employee) {
   const backLabel = record?.returnPage === 'company-detail' ? 'Voltar para empreiteira' : 'Voltar para colaboradores';
   const canTransfer = data.companies.some((item) => item.status === 'active' && item.id !== employee.companyId);
   return `<div class="record-page">
-    <div class="record-toolbar"><button class="text-button" data-action="back-to-record-list">← ${backLabel}</button><button class="button button-light" data-action="quick-employee" data-id="${employee.id}">◫ Prévia rápida</button></div>
+    <div class="record-toolbar"><button class="text-button" data-action="back-to-record-list">← ${backLabel}</button><button class="button button-light" data-action="quick-employee" data-id="${employee.id}">◫ Prévia rápida</button><button class="button button-danger" data-action="delete-employee" data-id="${employee.id}">Excluir colaborador</button></div>
     <section class="surface record-hero"><span class="avatar record-avatar">${initials(employee.fullName)}</span><div class="record-identity"><span class="eyebrow">COLABORADOR</span><h2>${escapeHtml(employee.fullName)}</h2><p>${escapeHtml(companyName(employee.companyId))} · ${escapeHtml(employee.jobTitle || 'Atuação não informada')}</p><span class="pill ${employee.status}">${employee.status === 'active' ? 'Ativo' : 'Desligado'}</span></div><button class="button ${employee.status === 'active' ? 'button-danger' : 'button-light'}" data-action="toggle-employee-status" data-id="${employee.id}">${employee.status === 'active' ? 'Desligar colaborador' : 'Reativar colaborador'}</button></section>
     <div class="record-facts surface"><div><span>EMPREITEIRA ATUAL</span><strong>${escapeHtml(company?.name || 'Não vinculada')}</strong></div><div><span>ATUAÇÃO NA OBRA</span><strong>${escapeHtml(employee.jobTitle || 'Não informada')}</strong></div><div><span>DATA DE NASCIMENTO</span><strong>${formatDate(employee.birthDate)}</strong></div><div><span>DOCUMENTOS</span><strong>${docs.length} cadastrados</strong></div></div>
     <section class="surface record-section"><div class="section-heading"><div><h2>Pastas de documentos</h2><p>Organizadas por tipo; abra uma pasta para ver arquivos, validade e ajustes.</p></div><button class="button button-primary" data-action="toggle-doc-form">＋ Adicionar documento</button></div>
@@ -367,7 +367,7 @@ function renderEmployeeDrawer(employee) {
 
 function renderDocument(document) {
   const status = expiryStatus(document);
-  return `<article class="doc-card"><div class="doc-card-top"><span class="file-icon ${status}">▤</span><span class="doc-title"><strong>${escapeHtml(document.type)}</strong><small>${escapeHtml(document.fileName || 'Documento cadastrado manualmente')}</small></span><span class="pill ${status}">${statusText(status)}</span></div><div class="doc-dates"><span>Emitido<strong>${formatDate(document.issueDate)}</strong></span><span>Vence<strong>${formatDate(document.expiresOn)}</strong></span>${document.manual ? '<span class="pill active">Data ajustada</span>' : ''}</div><div class="expiry-editor"><input type="date" data-expiry-draft="${document.id}" value="${formatInputDate(expiryDrafts[document.id] || document.expiresOn)}" aria-label="Editar vencimento"><button class="mini-button" data-action="save-expiry" data-id="${document.id}">Salvar data</button></div><div class="doc-links"><button data-action="drive-info">↗ Ver certificado</button><button data-action="drive-info">Abrir pasta ↗</button></div></article>`;
+  return `<article class="doc-card"><div class="doc-card-top"><span class="file-icon ${status}">▤</span><span class="doc-title"><strong>${escapeHtml(document.type)}</strong><small>${escapeHtml(document.fileName || 'Documento cadastrado manualmente')}</small></span><span class="pill ${status}">${statusText(status)}</span></div><div class="doc-dates"><span>Emitido<strong>${formatDate(document.issueDate)}</strong></span><span>Vence<strong>${formatDate(document.expiresOn)}</strong></span>${document.manual ? '<span class="pill active">Data ajustada</span>' : ''}</div><div class="expiry-editor"><input type="date" data-expiry-draft="${document.id}" value="${formatInputDate(expiryDrafts[document.id] || document.expiresOn)}" aria-label="Editar vencimento"><button class="mini-button" data-action="save-expiry" data-id="${document.id}">Salvar data</button></div><div class="doc-links"><button data-action="drive-info">↗ Ver certificado</button><button data-action="drive-info">Abrir pasta ↗</button><button data-action="delete-document" data-id="${document.id}">Excluir documento</button></div></article>`;
 }
 
 function renderDocumentFolders(employeeId) {
@@ -470,6 +470,9 @@ document.addEventListener('click', (event) => {
   }
   else if (action === 'toggle-company-status') toggleCompany(id);
   else if (action === 'toggle-employee-status') toggleEmployee(id);
+  else if (action === 'delete-company') deleteCompany(id);
+  else if (action === 'delete-employee') deleteEmployee(id);
+  else if (action === 'delete-document') deleteDocument(id);
   else if (action === 'transfer-employee') transferEmployee(id, button);
   else if (action === 'toggle-doc-form') { showDocumentForm = !showDocumentForm; render(); }
   else if (action === 'save-expiry') saveExpiry(id);
@@ -581,6 +584,47 @@ async function toggleCompany(id) {
     showToast(status === 'inactive'
       ? `Empreiteira desligada; ${activeEmployees} colaborador(es) também foram desligados.`
       : 'Empreiteira reativada. Reative os colaboradores individualmente.');
+  } catch (error) { reportApiError(error); }
+}
+
+async function deleteCompany(id) {
+  const company = companyById(id);
+  if (!company) return;
+  const employees = data.employees.filter((employee) => employee.companyId === id);
+  const documents = data.documents.filter((document) => employees.some((employee) => employee.id === document.employeeId));
+  const warning = employees.length || documents.length
+    ? ` Isso também excluirá ${employees.length} colaborador(es), ${documents.length} documento(s) e o histórico desses vínculos.`
+    : '';
+  if (!window.confirm(`Excluir permanentemente a empreiteira “${company.name}”?${warning} Essa ação não pode ser desfeita.`)) return;
+  try {
+    await apiRequest(`/contractors/${id}`, { method: 'DELETE' });
+    page = 'companies'; record = null; drawer = null; drawerReturn = null;
+    await loadRemoteData(); render(); showToast('Empreiteira excluída.');
+  } catch (error) { reportApiError(error); }
+}
+
+async function deleteEmployee(id) {
+  const employee = employeeById(id);
+  if (!employee) return;
+  const docs = docsForEmployee(id);
+  if (!window.confirm(`Excluir permanentemente ${employee.fullName}? Isso também excluirá ${docs.length} documento(s) e o histórico de empreiteiras. Essa ação não pode ser desfeita.`)) return;
+  try {
+    await apiRequest(`/employees/${id}`, { method: 'DELETE' });
+    if (page === 'employee-detail' && record?.id === id) backFromRecord();
+    drawer = null; drawerReturn = null;
+    await loadRemoteData(); render(); showToast('Colaborador e dados vinculados excluídos.');
+  } catch (error) { reportApiError(error); }
+}
+
+async function deleteDocument(id) {
+  const item = data.documents.find((document) => document.id === id);
+  if (!item || !window.confirm(`Excluir permanentemente o documento “${item.type}”? Essa ação não pode ser desfeita.`)) return;
+  try {
+    await apiRequest(`/documents/${id}`, { method: 'DELETE' });
+    await loadRemoteData();
+    if (drawer?.type === 'employee') renderDrawer();
+    else render();
+    showToast('Documento excluído.');
   } catch (error) { reportApiError(error); }
 }
 

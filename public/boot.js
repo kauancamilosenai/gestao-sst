@@ -5,6 +5,9 @@ const authDialogRoot = document.querySelector('#auth-dialog-root');
 const appShell = document.querySelector('#app-shell');
 const demoBanner = document.querySelector('#demo-banner');
 let appLoaded = false;
+let loggedInUser = null;
+
+const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
 async function request(path, options = {}) {
   const response = await fetch(`/api${path}`, {
@@ -18,11 +21,14 @@ async function request(path, options = {}) {
 }
 
 function enterApp(user) {
+  loggedInUser = user;
   authScreen.hidden = true;
   appShell.hidden = false;
   demoBanner.hidden = false;
   const addUserButton = document.querySelector('[data-auth-action="add-user"]');
   if (addUserButton) addUserButton.hidden = user.role !== 'admin';
+  const manageUsersButton = document.querySelector('[data-auth-action="manage-users"]');
+  if (manageUsersButton) manageUsersButton.hidden = user.role !== 'admin';
   const display = document.querySelector('.signed-user > span:nth-child(2)');
   if (display) {
     display.querySelector('strong').textContent = user.fullName;
@@ -74,9 +80,38 @@ document.addEventListener('click', async (event) => {
     finally { window.location.reload(); }
   }
   if (action === 'add-user') openAddUserDialog();
+  if (action === 'manage-users') openUserManagementDialog();
+  if (action === 'delete-user') deleteUser(event.target.closest('[data-user-id]')?.dataset.userId, event.target.closest('[data-user-id]'));
   if (action === 'change-password') openChangePasswordDialog();
   if (event.target.matches('[data-close-auth-dialog]')) authDialogRoot.innerHTML = '';
 });
+
+async function openUserManagementDialog() {
+  authDialogRoot.innerHTML = '<div class="auth-dialog-backdrop" data-close-auth-dialog><section class="auth-dialog"><h2>Contas do sistema</h2><p class="auth-description">Carregando usuários…</p></section></div>';
+  try {
+    const users = await request('/auth/users');
+    authDialogRoot.innerHTML = `<div class="auth-dialog-backdrop" data-close-auth-dialog><section class="auth-dialog" aria-labelledby="users-title">
+      <button class="auth-dialog-close" type="button" aria-label="Fechar" data-close-auth-dialog>×</button>
+      <p class="auth-eyebrow">ACESSO DA EQUIPE</p><h2 id="users-title">Contas do sistema</h2>
+      <p class="auth-description">Excluir uma conta encerra as sessões dessa pessoa.</p>
+      <div class="user-management-list">${users.map((user) => `<div class="user-management-row"><span><strong>${escapeHtml(user.full_name)}</strong><small>${escapeHtml(user.email)} · ${user.role === 'admin' ? 'Administrador' : 'Usuário'}${user.id === loggedInUser?.id ? ' · Você' : ''}</small></span>${user.id === loggedInUser?.id ? '' : `<button class="button button-danger button-small" type="button" data-auth-action="delete-user" data-user-id="${user.id}">Excluir</button>`}</div>`).join('') || '<p class="auth-description">Nenhuma conta encontrada.</p>'}</div>
+    </section></div>`;
+  } catch (error) {
+    authDialogRoot.innerHTML = `<div class="auth-dialog-backdrop" data-close-auth-dialog><section class="auth-dialog"><button class="auth-dialog-close" type="button" aria-label="Fechar" data-close-auth-dialog>×</button><h2>Contas do sistema</h2><p class="auth-error">${escapeHtml(error.message || 'Não foi possível carregar as contas.')}</p></section></div>`;
+  }
+}
+
+async function deleteUser(id, button) {
+  const label = button?.closest('.user-management-row')?.querySelector('small')?.textContent || 'esta conta';
+  if (!id || !window.confirm(`Excluir ${label}? A pessoa perderá acesso ao sistema. Essa ação não pode ser desfeita.`)) return;
+  try {
+    await request(`/auth/users/${id}`, { method: 'DELETE' });
+    await openUserManagementDialog();
+    window.showToast?.('Conta excluída.');
+  } catch (error) {
+    window.alert(error.message || 'Não foi possível excluir a conta.');
+  }
+}
 
 function openAddUserDialog() {
   authDialogRoot.innerHTML = `<div class="auth-dialog-backdrop" data-close-auth-dialog>

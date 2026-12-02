@@ -125,6 +125,33 @@ export function registerAuthRoutes(app, asyncRoute, bad) {
     res.json({ ok: true });
   }));
 
+  app.get('/api/auth/users', asyncRoute(async (req, res) => {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Somente administradores podem gerenciar contas.' });
+    const { rows } = await pool.query('SELECT id,email,full_name,role,active,created_at FROM app_users ORDER BY full_name');
+    res.json(rows);
+  }));
+
+  app.delete('/api/auth/users/:id', asyncRoute(async (req, res) => {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Somente administradores podem gerenciar contas.' });
+    if (req.params.id === req.user.id) return res.status(400).json({ error: 'Não é possível excluir a própria conta.' });
+    const result = await withTransaction(async (client) => {
+      const { rows: [target] } = await client.query('SELECT id,email,role FROM app_users WHERE id=$1 FOR UPDATE', [req.params.id]);
+      if (!target) return 'missing';
+      if (target.role === 'admin') {
+        const { rows: [count] } = await client.query("SELECT count(*)::int AS total FROM app_users WHERE role='admin' AND active=true");
+        if (count.total <= 1) return 'last-admin';
+      }
+      await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
+        'user', target.id, 'deleted', { email: target.email },
+      ]);
+      await client.query('DELETE FROM app_users WHERE id=$1', [target.id]);
+      return 'deleted';
+    });
+    if (result === 'missing') return res.status(404).json({ error: 'Conta não encontrada.' });
+    if (result === 'last-admin') return res.status(400).json({ error: 'Não é possível excluir o último administrador.' });
+    res.sendStatus(204);
+  }));
+
   app.post('/api/auth/users', asyncRoute(async (req, res) => {
     if (req.user.role !== 'admin') return res.status(403).json({ error: 'Somente administradores podem criar contas.' });
     const email = String(req.body.email || '').trim().toLowerCase();

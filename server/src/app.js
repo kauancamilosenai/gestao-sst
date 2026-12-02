@@ -56,6 +56,25 @@ app.post('/api/contractors', asyncRoute(async (req, res) => {
   res.status(201).json(result);
 }));
 
+app.delete('/api/contractors/:id', asyncRoute(async (req, res) => {
+  const result = await withTransaction(async (client) => {
+    const { rows: [company] } = await client.query('SELECT id,name FROM contractors WHERE id=$1 FOR UPDATE', [req.params.id]);
+    if (!company) return null;
+    const { rows: employees } = await client.query('SELECT id FROM employees WHERE contractor_id=$1', [company.id]);
+    const employeeIds = employees.map(({ id }) => id);
+    const { rowCount: documentsDeleted } = await client.query('DELETE FROM documents WHERE employee_id=ANY($1::uuid[])', [employeeIds]);
+    await client.query('DELETE FROM employee_contractor_history WHERE contractor_id=$1 OR employee_id=ANY($2::uuid[])', [company.id, employeeIds]);
+    await client.query('DELETE FROM employees WHERE contractor_id=$1', [company.id]);
+    await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
+      'contractor', company.id, 'deleted', { employeesDeleted: employeeIds.length, documentsDeleted },
+    ]);
+    await client.query('DELETE FROM contractors WHERE id=$1', [company.id]);
+    return { employeesDeleted: employeeIds.length, documentsDeleted };
+  });
+  if (!result) return res.status(404).json({ error: 'Empreiteira não encontrada.' });
+  res.json(result);
+}));
+
 app.patch('/api/contractors/:id/status', asyncRoute(async (req, res) => {
   const { status } = req.body;
   if (!['active', 'inactive'].includes(status)) throw bad('Status deve ser active ou inactive.');
@@ -106,6 +125,22 @@ app.post('/api/employees', asyncRoute(async (req, res) => {
     await audit(client, 'employee', employee.id, 'created', { contractorId }); return employee;
   });
   res.status(201).json(row);
+}));
+
+app.delete('/api/employees/:id', asyncRoute(async (req, res) => {
+  const result = await withTransaction(async (client) => {
+    const { rows: [employee] } = await client.query('SELECT id,full_name FROM employees WHERE id=$1 FOR UPDATE', [req.params.id]);
+    if (!employee) return null;
+    const { rowCount: documentsDeleted } = await client.query('DELETE FROM documents WHERE employee_id=$1', [employee.id]);
+    await client.query('DELETE FROM employee_contractor_history WHERE employee_id=$1', [employee.id]);
+    await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
+      'employee', employee.id, 'deleted', { documentsDeleted },
+    ]);
+    await client.query('DELETE FROM employees WHERE id=$1', [employee.id]);
+    return { documentsDeleted };
+  });
+  if (!result) return res.status(404).json({ error: 'Colaborador não encontrado.' });
+  res.json(result);
 }));
 
 app.patch('/api/employees/:id/status', asyncRoute(async (req, res) => {
@@ -186,6 +221,20 @@ app.patch('/api/documents/:id/expiry', asyncRoute(async (req, res) => {
   });
   if (!result) return res.status(404).json({ error: 'Documento não encontrado.' });
   res.json(result);
+}));
+
+app.delete('/api/documents/:id', asyncRoute(async (req, res) => {
+  const result = await withTransaction(async (client) => {
+    const { rows: [document] } = await client.query('SELECT id,document_type FROM documents WHERE id=$1 FOR UPDATE', [req.params.id]);
+    if (!document) return null;
+    await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
+      'document', document.id, 'deleted', { documentType: document.document_type },
+    ]);
+    await client.query('DELETE FROM documents WHERE id=$1', [document.id]);
+    return true;
+  });
+  if (!result) return res.status(404).json({ error: 'Documento não encontrado.' });
+  res.sendStatus(204);
 }));
 
 app.get('/api/dashboard', asyncRoute(async (_req, res) => {

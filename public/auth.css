@@ -12,11 +12,12 @@
 .auth-submit:hover{background:#194c36}.auth-submit:disabled{cursor:wait}
 .auth-help{display:block;margin-top:15px;text-align:center;color:#9aa39c;font-size:10px;line-height:1.5}
 .auth-error{min-height:16px;margin:8px 0 0;color:#b8493e;font-size:11px;line-height:1.4}
+.user-management-list{display:grid;gap:8px;margin-top:16px}.user-management-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px;border:1px solid #e8eee8;border-radius:8px}.user-management-row>span{display:grid;gap:3px;min-width:0}.user-management-row strong{overflow:hidden;color:#35463a;font-size:11px;text-overflow:ellipsis}.user-management-row small{overflow:hidden;color:#849087;font-size:9px;text-overflow:ellipsis}
 .account-button{white-space:nowrap}
 .auth-dialog-backdrop{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:16px;background:rgba(24,38,29,.43);backdrop-filter:blur(2px)}
 .auth-dialog{max-height:calc(100vh - 32px);overflow:auto}
 .auth-dialog .auth-eyebrow{margin-top:4px}.auth-dialog h2{font-size:20px}.auth-dialog .auth-description{margin-bottom:15px}
 .auth-dialog-close{position:absolute;top:13px;right:15px;width:30px;height:30px;border:0;border-radius:8px;background:#f1f4f1;color:#6b776d;font-size:20px}
 @media(max-width:720px){.auth-card,.auth-dialog{padding:26px 21px}.account-button{font-size:9px;padding:8px 9px}}
-@media(max-width:520px){.button-drive,.connection-state{display:none}.account-button[data-auth-action="add-user"],.account-button[data-auth-action="change-password"]{width:34px;padding:7px;font-size:0}.account-button[data-auth-action="add-user"]::before{content:"+";font-size:17px}.account-button[data-auth-action="change-password"]::before{content:"↻";font-size:16px}}
+@media(max-width:520px){.button-drive,.connection-state{display:none}.account-button[data-auth-action="add-user"],.account-button[data-auth-action="manage-users"],.account-button[data-auth-action="change-password"]{width:34px;padding:7px;font-size:0}.account-button[data-auth-action="add-user"]::before{content:"+";font-size:17px}.account-button[data-auth-action="manage-users"]::before{content:"♙";font-size:16px}.account-button[data-auth-action="change-password"]::before{content:"↻";font-size:16px}}
 
