@@ -86,6 +86,7 @@ let record = null;
 let companyTab = 'active';
 let showCompanyForm = false;
 let showEmployeeForm = false;
+let showCompanyEmployeeForm = false;
 let showDocumentForm = false;
 let openDocumentFolders = new Set();
 let employeeFilters = { search: '', companyId: '', status: '', documentState: '' };
@@ -426,7 +427,7 @@ function renderEmployees() {
   }).sort((a, b) => a.fullName.localeCompare(b.fullName, 'pt-BR'));
   return `
     <div class="page-lead"><div><p>Todos os colaboradores. Clique na linha para abrir a ficha completa ou use a prévia rápida.</p></div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-employee-form">＋ Novo colaborador</button>' : ''}</div>
-    ${showEmployeeForm && canManageRecords ? `<form class="inline-form surface" data-form="employee"><label class="field">Nome completo<input name="fullName" required placeholder="Nome do colaborador" autofocus></label><label class="field">Atuação na obra<input name="jobTitle" placeholder="Função"></label><label class="field">Data de nascimento<input name="birthDate" type="date"></label><label class="field">Empreiteira<select name="companyId" required><option value="">Selecione…</option>${data.companies.filter((company) => company.status === 'active').map((company) => `<option value="${company.id}">${escapeHtml(company.name)}</option>`).join('')}</select></label><button class="button button-primary">Salvar colaborador</button></form>` : ''}
+    ${showEmployeeForm && canManageRecords ? renderEmployeeForm() : ''}
     <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="employee-search" value="${escapeHtml(employeeFilters.search)}" placeholder="Nome ou empreiteira…"></label><select data-filter="employee-company"><option value="">Todas as empreiteiras</option>${data.companies.map((company) => `<option value="${company.id}" ${employeeFilters.companyId === company.id ? 'selected' : ''}>${escapeHtml(company.name)}</option>`).join('')}</select><select data-filter="employee-status"><option value="">Ativos e desligados</option><option value="active" ${employeeFilters.status === 'active' ? 'selected' : ''}>Ativos</option><option value="inactive" ${employeeFilters.status === 'inactive' ? 'selected' : ''}>Desligados</option></select><select data-filter="employee-docs"><option value="">Todos os documentos</option><option value="expired" ${employeeFilters.documentState === 'expired' ? 'selected' : ''}>Com documento vencido</option><option value="expiring" ${employeeFilters.documentState === 'expiring' ? 'selected' : ''}>Perto do vencimento</option><option value="missing" ${employeeFilters.documentState === 'missing' ? 'selected' : ''}>Sem documentos</option></select><span class="results-count">${filtered.length} colaboradores</span></div>
     <div class="surface table-wrap"><table><thead><tr><th>COLABORADOR</th><th>EMPREITEIRA</th><th>ATUAÇÃO</th><th>DOCUMENTOS</th><th>SITUAÇÃO</th><th>ACESSO</th></tr></thead><tbody>
       ${filtered.map((employee) => {
@@ -434,6 +435,14 @@ function renderEmployees() {
         return `<tr><td><span class="avatar person-avatar">${initials(employee.fullName)}</span><strong>${escapeHtml(employee.fullName)}</strong></td><td>${escapeHtml(companyName(employee.companyId))}</td><td>${escapeHtml(employee.jobTitle || '—')}</td><td><span class="doc-count">${counts.total} docs</span>${counts.expired ? `<span class="tiny-alert">${counts.expired} vencido(s)</span>` : ''}</td><td><span class="pill ${employee.status}">${employee.status === 'active' ? 'Ativo' : 'Desligado'}</span></td><td><div class="access-options"><button class="row-access-button quick" data-action="quick-employee" data-id="${employee.id}">Acesso rápido</button><button class="row-access-button full" data-action="view-employee" data-id="${employee.id}">Acesso completo</button></div></td></tr>`;
       }).join('') || `<tr><td colspan="6"><div class="no-data"><strong>Nenhum colaborador encontrado</strong><small>Ajuste os filtros ou cadastre um colaborador.</small></div></td></tr>`}
     </tbody></table></div>`;
+}
+
+function renderEmployeeForm(contractorId = '') {
+  const selectedCompany = contractorId ? companyById(contractorId) : null;
+  const companyField = selectedCompany
+    ? `<input type="hidden" name="companyId" value="${selectedCompany.id}"><label class="field">Empreiteira<input value="${escapeHtml(selectedCompany.name)}" disabled></label>`
+    : `<label class="field">Empreiteira<select name="companyId" required><option value="">Selecione…</option>${data.companies.filter((company) => company.status === 'active').map((company) => `<option value="${company.id}">${escapeHtml(company.name)}</option>`).join('')}</select></label>`;
+  return `<form class="inline-form surface" data-form="employee"><label class="field">Nome completo<input name="fullName" required placeholder="Nome do colaborador" autofocus></label><label class="field">Atuação na obra<input name="jobTitle" placeholder="Função"></label><label class="field">Data de nascimento<input name="birthDate" type="date"></label>${companyField}<button class="button button-primary">Salvar colaborador</button>${selectedCompany ? '<button class="button button-light" type="button" data-action="toggle-company-employee-form">Cancelar</button>' : ''}</form>`;
 }
 
 function renderCompanyPage(company) {
@@ -447,7 +456,8 @@ function renderCompanyPage(company) {
     <div class="record-toolbar"><button class="text-button" data-action="back-to-record-list">← Voltar para empreiteiras</button><button class="button button-light" data-action="quick-company" data-id="${company.id}">◫ Prévia rápida</button>${isAdmin ? `<button class="button button-danger" data-action="delete-company" data-id="${company.id}">Excluir empreiteira</button>` : ''}</div>
     <section class="surface record-hero"><span class="company-avatar record-avatar">${initials(company.name)}</span><div class="record-identity"><span class="eyebrow">EMPREITEIRA</span><h2>${escapeHtml(company.name)}</h2><p>CNPJ ${escapeHtml(company.cnpj || 'não informado')} · ${documentCount} documentos cadastrados</p><span class="pill ${company.status}">${statusText(company.status)}</span></div>${canManageRecords ? `<button class="button ${company.status === 'active' ? 'button-danger' : 'button-primary'}" data-action="toggle-company-status" data-id="${company.id}">${company.status === 'active' ? 'Desligar empreiteira' : 'Reativar empreiteira'}</button>` : ''}</section>
     <div class="record-stat-grid"><article class="surface record-stat"><span>COLABORADORES ATIVOS</span><strong>${activeCount}</strong></article><article class="surface record-stat"><span>COLABORADORES DESLIGADOS</span><strong>${inactiveCount}</strong></article><article class="surface record-stat"><span>DOCUMENTOS ARQUIVADOS</span><strong>${documentCount}</strong></article></div>
-    <section class="surface record-section"><div class="section-heading"><div><h2>Colaboradores</h2><p>Escolha entre acesso rápido ou ficha completa para cada pessoa.</p></div><button class="button button-light" data-action="drive-info">↗ Pasta no Drive</button></div>
+    <section class="surface record-section"><div class="section-heading"><div><h2>Colaboradores</h2><p>Escolha entre acesso rápido ou ficha completa para cada pessoa.</p></div><div class="section-heading-actions">${canManageRecords && company.status === 'active' ? '<button class="button button-primary" type="button" data-action="toggle-company-employee-form">＋ Novo colaborador</button>' : ''}<button class="button button-light" data-action="drive-info">↗ Pasta no Drive</button></div></div>
+      ${showCompanyEmployeeForm && canManageRecords && company.status === 'active' ? renderEmployeeForm(company.id) : ''}
       <div class="section-tabs"><button class="${companyTab === 'active' ? 'active' : ''}" data-action="company-tab" data-value="active">Ativos (${activeCount})</button><button class="${companyTab === 'inactive' ? 'active' : ''}" data-action="company-tab" data-value="inactive">Desligados (${inactiveCount})</button></div>
       <div class="record-people">${employees.map((employee) => {
         const counts = employeeCounts(employee);
@@ -582,7 +592,7 @@ function renderDriveInfo() {
 function openCompanyPage(id) {
   const previous = page === 'company-detail' && record?.id === id ? record : null;
   record = { type: 'company', id, returnPage: previous?.returnPage || 'companies', returnId: previous?.returnId || null };
-  page = 'company-detail'; drawer = null; drawerReturn = null; companyTab = 'active'; render();
+  page = 'company-detail'; drawer = null; drawerReturn = null; companyTab = 'active'; showCompanyEmployeeForm = false; render();
 }
 
 function openEmployeePage(id) {
@@ -612,6 +622,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'close-mobile-nav') setMobileNav(false);
   else if (action === 'toggle-company-form') { showCompanyForm = !showCompanyForm; render(); }
   else if (action === 'toggle-employee-form') { showEmployeeForm = !showEmployeeForm; render(); }
+  else if (action === 'toggle-company-employee-form') { showCompanyEmployeeForm = !showCompanyEmployeeForm; companyTab = 'active'; render(); }
   else if (action === 'view-company') openCompanyPage(id);
   else if (action === 'view-employee') openEmployeePage(id);
   else if (action === 'quick-company' || action === 'open-company') { drawer = { type: 'company', id }; drawerReturn = null; companyTab = 'active'; renderDrawer(); }
@@ -727,7 +738,12 @@ async function createEmployee(values) {
       fullName, jobTitle: String(values.jobTitle || '').trim(), birthDate: values.birthDate || null,
       contractorId: values.companyId,
     } });
-    showEmployeeForm = false; await loadRemoteData(); showToast('Colaborador cadastrado no PostgreSQL.');
+    showEmployeeForm = false;
+    if (page === 'company-detail' && record?.id === values.companyId) {
+      showCompanyEmployeeForm = false;
+      companyTab = 'active';
+    }
+    await loadRemoteData(); showToast('Colaborador cadastrado no PostgreSQL.');
   } catch (error) { reportApiError(error); }
 }
 
