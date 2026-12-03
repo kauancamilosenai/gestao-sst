@@ -106,6 +106,35 @@ export function registerAuthRoutes(app, asyncRoute, bad) {
     res.json({ user: { id: req.user.id, email: req.user.email, fullName: req.user.full_name, role: req.user.role } });
   });
 
+  app.patch('/api/auth/profile', asyncRoute(async (req, res) => {
+    const fullName = String(req.body.fullName || '').trim();
+    if (!fullName || fullName.length > 120) throw bad('Informe um nome com até 120 caracteres.');
+    const user = await withTransaction(async (client) => {
+      const { rows: [updated] } = await client.query(
+        'UPDATE app_users SET full_name=$1 WHERE id=$2 RETURNING id,email,full_name,role', [fullName, req.user.id],
+      );
+      await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
+        'user', req.user.id, 'profile_updated', { fullName },
+      ]);
+      return updated;
+    });
+    res.json({ user: { id: user.id, email: user.email, fullName: user.full_name, role: user.role } });
+  }));
+
+  app.get('/api/auth/sessions', asyncRoute(async (req, res) => {
+    const currentTokenHash = hashToken(readCookie(req));
+    const { rows } = await pool.query(`SELECT created_at,expires_at,token_hash=$2 AS current
+      FROM app_sessions WHERE user_id=$1 AND expires_at>now() ORDER BY created_at DESC`, [req.user.id, currentTokenHash]);
+    res.json(rows);
+  }));
+
+  app.delete('/api/auth/sessions', asyncRoute(async (req, res) => {
+    const currentTokenHash = hashToken(readCookie(req));
+    const { rowCount } = await pool.query(`DELETE FROM app_sessions
+      WHERE user_id=$1 AND token_hash<>$2 AND expires_at>now()`, [req.user.id, currentTokenHash]);
+    res.json({ ended: rowCount });
+  }));
+
   app.patch('/api/auth/password', asyncRoute(async (req, res) => {
     const currentPassword = String(req.body.currentPassword || '');
     const newPassword = String(req.body.newPassword || '');

@@ -1,5 +1,6 @@
 const STORAGE_KEY = 'gestao-sst-demo-v1';
 const ACCESSIBILITY_STORAGE_KEY = 'gestao-sst-accessibility-v1';
+const SYSTEM_PREFERENCES_STORAGE_KEY = 'gestao-sst-system-preferences-v1';
 const API_BASE = '/api';
 const currentRole = document.body.dataset.userRole || 'viewer';
 const isAdmin = currentRole === 'admin';
@@ -8,6 +9,11 @@ const canManageRecords = isAdmin || currentRole === 'manager';
 const todayISO = () => {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+const addDays = (isoDate, days) => {
+  const date = new Date(`${isoDate}T12:00:00`);
+  date.setDate(date.getDate() + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
 
 function addYears(isoDate, years = 2) {
@@ -54,6 +60,8 @@ function initialState() {
       recipients: 'sst@exemplo.com.br, equipe@exemplo.com.br',
       subject: 'Documentos próximos do vencimento',
       intro: 'Olá, equipe. Segue o resumo semanal de documentos que precisam de acompanhamento.',
+      daysBefore: 60,
+      frequency: 'weekly',
     },
   };
 }
@@ -61,7 +69,11 @@ function initialState() {
 function loadState() {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return JSON.parse(saved);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      const defaults = initialState();
+      return { ...defaults, ...parsed, notifications: { ...defaults.notifications, ...(parsed.notifications || {}) } };
+    }
   } catch { /* Usa os exemplos iniciais se o armazenamento estiver indisponível. */ }
   return initialState();
 }
@@ -79,7 +91,22 @@ let openDocumentFolders = new Set();
 let employeeFilters = { search: '', companyId: '', status: '', documentState: '' };
 let companyFilters = { search: '', status: '' };
 let expiryDrafts = {};
+let systemPreferences = loadSystemPreferences();
 let accessibilityPreferences = loadAccessibilityPreferences();
+let activeSessions = [];
+let sessionsLoadError = '';
+let systemHealthStatus = 'Verificando conexão…';
+let settingsDataLoading = false;
+let settingsDataLoaded = false;
+
+function loadSystemPreferences() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SYSTEM_PREFERENCES_STORAGE_KEY) || '{}');
+    return { dateFormat: saved.dateFormat === 'iso' ? 'iso' : 'br' };
+  } catch {
+    return { dateFormat: 'br' };
+  }
+}
 
 function loadAccessibilityPreferences() {
   try {
@@ -88,9 +115,10 @@ function loadAccessibilityPreferences() {
       largeText: Boolean(saved.largeText),
       highContrast: Boolean(saved.highContrast),
       reducedMotion: Boolean(saved.reducedMotion),
+      darkTheme: Boolean(saved.darkTheme),
     };
   } catch {
-    return { largeText: false, highContrast: false, reducedMotion: false };
+    return { largeText: false, highContrast: false, reducedMotion: false, darkTheme: false };
   }
 }
 
@@ -98,6 +126,7 @@ function applyAccessibilityPreferences() {
   document.body.classList.toggle('accessibility-large-text', accessibilityPreferences.largeText);
   document.body.classList.toggle('accessibility-high-contrast', accessibilityPreferences.highContrast);
   document.body.classList.toggle('accessibility-reduced-motion', accessibilityPreferences.reducedMotion);
+  document.body.classList.toggle('accessibility-dark-theme', accessibilityPreferences.darkTheme);
 }
 
 applyAccessibilityPreferences();
@@ -123,7 +152,7 @@ const initials = (name = '') => name.trim().split(/\s+/).slice(0, 2).map((part) 
 const formatDate = (iso) => {
   if (!iso) return '—';
   const [year, month, day] = iso.slice(0, 10).split('-');
-  return `${day}/${month}/${year}`;
+  return systemPreferences.dateFormat === 'iso' ? `${year}-${month}-${day}` : `${day}/${month}/${year}`;
 };
 const formatInputDate = (iso) => iso ? iso.slice(0, 10) : '';
 const expiryStatus = (document) => {
@@ -141,6 +170,11 @@ const employeeCounts = (employee) => {
 function persist() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ notifications: data.notifications })); }
   catch { showToast('Não foi possível salvar as configurações neste navegador.'); }
+}
+
+function persistSystemPreferences() {
+  try { localStorage.setItem(SYSTEM_PREFERENCES_STORAGE_KEY, JSON.stringify(systemPreferences)); }
+  catch { showToast('Não foi possível salvar a preferência neste navegador.'); }
 }
 
 async function apiRequest(path, options = {}) {
@@ -216,6 +250,7 @@ function render() {
   void main.offsetWidth;
   main.classList.add('content-enter');
   renderDrawer();
+  if (page === 'settings') loadSettingsData();
 }
 
 function renderSystemSettings() {
@@ -225,16 +260,49 @@ function renderSystemSettings() {
   const email = user?.email || '';
   const preferenceCount = Object.values(accessibilityPreferences).filter(Boolean).length;
   const preferenceSummary = preferenceCount ? `${preferenceCount} preferência(s) ativa(s)` : 'Padrão';
+  const otherSessions = activeSessions.filter((session) => !session.current).length;
+  const sessionRows = activeSessions.map((session) => `<div class="settings-session-row"><strong>${session.current ? 'Sessão atual' : 'Outra sessão'}</strong><small>Iniciada em ${formatDateTime(session.created_at)} · expira em ${formatDateTime(session.expires_at)}</small></div>`).join('');
   return `<div class="settings-page">
     <div class="page-lead"><div><div class="eyebrow">SISTEMA</div><p>Perfil, segurança, notificações e preferências de uso.</p></div></div>
-    <section class="settings-profile surface"><span class="avatar settings-profile-avatar">${escapeHtml(initials(userName))}</span><div class="settings-profile-copy"><span class="eyebrow">PERFIL</span><h2>${escapeHtml(userName)}</h2><p>${escapeHtml(email)}</p><span class="pill active">${roleName}</span></div><button class="button button-light" type="button" data-auth-action="change-password">Trocar senha</button></section>
+    <form class="settings-profile surface" data-form="profile"><span class="avatar settings-profile-avatar">${escapeHtml(initials(userName))}</span><div class="settings-profile-copy"><span class="eyebrow">PERFIL</span><label>Nome de exibição<input name="fullName" value="${escapeHtml(userName)}" maxlength="120" required></label><label>E-mail<input value="${escapeHtml(email)}" disabled></label><span class="pill active">${roleName}</span></div><button class="button button-primary" type="submit">Salvar perfil</button></form>
     <div class="system-settings-grid">
       <section class="surface system-settings-card"><span class="settings-card-icon">♿</span><div><h2>Acessibilidade</h2><p>Texto, contraste e movimento da interface.</p><small>${preferenceSummary}</small></div><button class="button button-light" type="button" data-action="open-accessibility">Abrir preferências</button></section>
-      <section class="surface system-settings-card"><span class="settings-card-icon">✉</span><div><h2>Gmail e notificações</h2><p>O Gmail ainda não está conectado. Você pode preparar e visualizar o resumo de vencimentos.</p><small>Envio automático indisponível</small></div><button class="button button-light" type="button" data-action="open-settings">Configurar resumo</button></section>
+      <section class="surface system-settings-card"><span class="settings-card-icon">◷</span><div><h2>Formato de data</h2><p>Escolha como as datas aparecem nas listas e fichas.</p><small>Preferência salva neste navegador</small></div><select class="settings-select" aria-label="Formato de data" data-system-preference="dateFormat"><option value="br" ${systemPreferences.dateFormat === 'br' ? 'selected' : ''}>DD/MM/AAAA</option><option value="iso" ${systemPreferences.dateFormat === 'iso' ? 'selected' : ''}>AAAA-MM-DD</option></select></section>
+      <section class="surface system-settings-card"><span class="settings-card-icon">✉</span><div><h2>Gmail e notificações</h2><p>O Gmail ainda não está conectado. Prepare os destinatários e regras do resumo de vencimentos.</p><small>Envio automático indisponível</small></div><button class="button button-light" type="button" data-action="open-settings">Configurar avisos</button></section>
       <section class="surface system-settings-card"><span class="settings-card-icon">◈</span><div><h2>Conta e segurança</h2><p>Seu acesso é individual e protegido por senha.</p><small>Nível de acesso: ${roleName}</small></div><button class="button button-light" type="button" data-auth-action="change-password">Alterar senha</button></section>
+      <section class="surface system-settings-card settings-wide-card"><span class="settings-card-icon">▣</span><div><h2>Sessões ativas</h2><p>${sessionsLoadError ? escapeHtml(sessionsLoadError) : sessionsDataMessage()}</p><div class="settings-session-list">${sessionRows || ''}</div></div><button class="button button-light" type="button" data-action="logout-other-sessions" ${otherSessions ? '' : 'disabled'}>Encerrar outras sessões (${otherSessions})</button></section>
+      <section class="surface system-settings-card"><span class="settings-card-icon">◉</span><div><h2>Estado do sistema</h2><p>Conexão com o banco de dados.</p><small>${escapeHtml(systemHealthStatus)}</small></div><button class="button button-light" type="button" data-action="refresh-settings">Verificar agora</button></section>
     </div>
-    <p class="settings-page-note">As preferências de acessibilidade ficam salvas neste navegador. O resumo por e-mail é demonstrativo e não envia mensagens.</p>
+    <p class="settings-page-note">Preferências de visualização ficam salvas neste navegador. O Gmail ainda não envia mensagens pelo sistema.</p>
   </div>`;
+}
+
+function sessionsDataMessage() {
+  if (settingsDataLoading) return 'Carregando sessões desta conta…';
+  if (!activeSessions.length) return 'Nenhuma sessão ativa foi localizada.';
+  return `${activeSessions.length} sessão(ões) ativa(s) nesta conta.`;
+}
+
+function formatDateTime(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  const day = date.toLocaleDateString('pt-BR');
+  const dateText = systemPreferences.dateFormat === 'iso' ? day.split('/').reverse().join('-') : day;
+  return `${dateText} ${date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+async function loadSettingsData(force = false) {
+  if (settingsDataLoading || (settingsDataLoaded && !force)) return;
+  settingsDataLoading = true;
+  sessionsLoadError = '';
+  const [health, sessions] = await Promise.allSettled([apiRequest('/health'), apiRequest('/auth/sessions')]);
+  systemHealthStatus = health.status === 'fulfilled' && health.value?.database === 'connected'
+    ? 'Banco de dados conectado' : 'Não foi possível verificar a conexão';
+  if (sessions.status === 'fulfilled') activeSessions = sessions.value;
+  else { activeSessions = []; sessionsLoadError = sessions.reason?.message || 'Não foi possível carregar as sessões.'; }
+  settingsDataLoading = false;
+  settingsDataLoaded = true;
+  if (page === 'settings') render();
 }
 
 function renderDashboard() {
@@ -372,7 +440,7 @@ function renderEmployeePage(employee) {
 }
 
 function getPendingDocuments() {
-  const upperBound = addMonths(todayISO(), 2);
+  const upperBound = addDays(todayISO(), Number(data.notifications.daysBefore) || 60);
   return data.documents.filter((document) => {
     const employee = employeeById(document.employeeId);
     const company = companyById(employee?.companyId);
@@ -454,12 +522,12 @@ function renderCompanyDrawer(company) {
 }
 
 function renderSettingsModal() {
-  return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações do resumo"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PROTÓTIPO</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Resumo semanal por e-mail</h2><p>Segunda-feira, às 8h · horário de Brasília</p></div><div class="drawer-body"><form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Personalize o assunto e a abertura do e-mail.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br"></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}"></label><label>Mensagem de abertura<textarea name="intro" rows="3">${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>O que entraria no resumo</h3><small>Documentos dos colaboradores ativos com vencimento nos próximos dois meses ou já vencidos, sem certificado mais recente.</small><button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">Nesta demonstração, as configurações ficam neste navegador. Nenhum e-mail é enviado.</p><button class="button button-primary" style="width:100%">Salvar configurações</button></form></div></section></div>`;
+  return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações de notificações"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">GMAIL NÃO CONECTADO</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Avisos de vencimento</h2><p>Prepare as regras do resumo; o sistema ainda não envia e-mails.</p></div><div class="drawer-body"><form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Personalize a prévia local do aviso.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br"></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}"></label><label>Mensagem de abertura<textarea name="intro" rows="3">${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore"><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency"><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label><button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">Estas preferências ficam neste navegador. Nenhum e-mail será enviado até o Gmail ser integrado.</p><button class="button button-primary" style="width:100%">Salvar configurações</button></form></div></section></div>`;
 }
 
 function renderAccessibilityModal() {
   const option = (key, title, description) => `<label class="accessibility-option"><span><strong>${title}</strong><small>${description}</small></span><input type="checkbox" data-accessibility="${key}" ${accessibilityPreferences[key] ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label>`;
-  return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box accessibility-modal" role="dialog" aria-modal="true" aria-labelledby="accessibility-title"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PREFERÊNCIAS</span><button class="close-button" type="button" data-action="close-overlay" aria-label="Fechar">×</button></div><h2 id="accessibility-title">Configurações e acessibilidade</h2><p>Ajuste a visualização para facilitar o uso do sistema.</p></div><div class="drawer-body"><div class="accessibility-options">${option('largeText', 'Texto ampliado', 'Aumenta o tamanho dos textos e controles.')}${option('highContrast', 'Alto contraste', 'Reforça o contraste entre textos, bordas e fundo.')}${option('reducedMotion', 'Reduzir animações', 'Diminui movimentos e transições na interface.')}</div><p class="settings-note">Suas preferências ficam salvas neste navegador.</p><button class="button button-light" type="button" data-action="reset-accessibility">Restaurar padrão</button></div></div></section>`;
+  return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box accessibility-modal" role="dialog" aria-modal="true" aria-labelledby="accessibility-title"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PREFERÊNCIAS</span><button class="close-button" type="button" data-action="close-overlay" aria-label="Fechar">×</button></div><h2 id="accessibility-title">Configurações e acessibilidade</h2><p>Ajuste a visualização para facilitar o uso do sistema.</p></div><div class="drawer-body"><div class="accessibility-options"><label class="accessibility-option"><span><strong>Tema da interface</strong><small>Escolha entre o tema claro e o escuro.</small></span><select class="accessibility-theme-select" data-accessibility-theme aria-label="Tema da interface"><option value="light" ${accessibilityPreferences.darkTheme ? '' : 'selected'}>Claro</option><option value="dark" ${accessibilityPreferences.darkTheme ? 'selected' : ''}>Escuro</option></select></label>${option('largeText', 'Texto ampliado', 'Aumenta o tamanho dos textos e controles.')}${option('highContrast', 'Alto contraste', 'Reforça o contraste entre textos, bordas e fundo.')}${option('reducedMotion', 'Reduzir animações', 'Diminui movimentos e transições na interface.')}</div><p class="settings-note">Suas preferências ficam salvas neste navegador.</p><button class="button button-light" type="button" data-action="reset-accessibility">Restaurar padrão</button></div></div></section>`;
 }
 
 function renderEmailPreview() {
@@ -528,10 +596,12 @@ document.addEventListener('click', (event) => {
   else if (action === 'open-settings') { drawer = { type: 'settings' }; renderDrawer(); }
   else if (action === 'open-accessibility') { drawer = { type: 'accessibility' }; renderDrawer(); }
   else if (action === 'reset-accessibility') {
-    accessibilityPreferences = { largeText: false, highContrast: false, reducedMotion: false };
+    accessibilityPreferences = { largeText: false, highContrast: false, reducedMotion: false, darkTheme: false };
     localStorage.removeItem(ACCESSIBILITY_STORAGE_KEY);
     applyAccessibilityPreferences(); renderDrawer();
   }
+  else if (action === 'refresh-settings') { settingsDataLoaded = false; loadSettingsData(true); }
+  else if (action === 'logout-other-sessions') endOtherSessions();
   else if (action === 'email-preview') { drawer = { type: 'email-preview' }; renderDrawer(); }
   else if (action === 'drive-info') { drawer = { type: 'drive-info' }; renderDrawer(); }
   else if (action === 'reload-data') loadRemoteData().then(() => showToast('Dados atualizados do PostgreSQL.')).catch(reportApiError);
@@ -540,6 +610,18 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('change', (event) => {
   const target = event.target;
+  if (target.matches('[data-system-preference="dateFormat"]')) {
+    systemPreferences.dateFormat = target.value === 'iso' ? 'iso' : 'br';
+    persistSystemPreferences();
+    render();
+    return;
+  }
+  if (target.matches('[data-accessibility-theme]')) {
+    accessibilityPreferences.darkTheme = target.value === 'dark';
+    localStorage.setItem(ACCESSIBILITY_STORAGE_KEY, JSON.stringify(accessibilityPreferences));
+    applyAccessibilityPreferences();
+    return;
+  }
   if (target.matches('[data-accessibility]')) {
     accessibilityPreferences[target.dataset.accessibility] = target.checked;
     localStorage.setItem(ACCESSIBILITY_STORAGE_KEY, JSON.stringify(accessibilityPreferences));
@@ -579,6 +661,7 @@ document.addEventListener('submit', (event) => {
   if (form.dataset.form === 'employee') createEmployee(values);
   if (form.dataset.form === 'document') createDocument(values);
   if (form.dataset.form === 'notifications') saveNotifications(values);
+  if (form.dataset.form === 'profile') updateProfile(values);
 });
 
 document.addEventListener('keydown', (event) => {
@@ -716,8 +799,38 @@ async function transferEmployee(id, trigger) {
 function saveNotifications(values) {
   data.notifications = {
     recipients: String(values.recipients || '').trim(), subject: String(values.subject || '').trim(), intro: String(values.intro || '').trim(),
+    daysBefore: [30, 60, 90].includes(Number(values.daysBefore)) ? Number(values.daysBefore) : 60,
+    frequency: values.frequency === 'daily' ? 'daily' : 'weekly',
   };
-  persist(); drawer = null; render(); showToast('Configurações salvas neste navegador. Nenhum e-mail foi enviado.');
+  persist(); drawer = null; render(); showToast('Regras de aviso salvas neste navegador. O Gmail ainda não envia e-mails.');
+}
+
+async function updateProfile(values) {
+  const fullName = String(values.fullName || '').trim();
+  if (!fullName) { showToast('Informe seu nome.'); return; }
+  try {
+    const { user } = await apiRequest('/auth/profile', { method: 'PATCH', body: { fullName } });
+    loggedInUser = user;
+    const display = document.querySelector('.signed-user > span:nth-child(2)');
+    if (display) {
+      display.querySelector('strong').textContent = user.fullName;
+      display.querySelector('small').textContent = user.email;
+    }
+    const avatar = document.querySelector('.signed-user .avatar');
+    if (avatar) avatar.textContent = initials(user.fullName);
+    render();
+    showToast('Perfil atualizado.');
+  } catch (error) { reportApiError(error); }
+}
+
+async function endOtherSessions() {
+  if (!window.confirm('Encerrar as outras sessões desta conta? Você continuará conectado neste navegador.')) return;
+  try {
+    const { ended } = await apiRequest('/auth/sessions', { method: 'DELETE' });
+    settingsDataLoaded = false;
+    await loadSettingsData(true);
+    showToast(`${ended} outra(s) sessão(ões) encerrada(s).`);
+  } catch (error) { reportApiError(error); }
 }
 
 function resetDemo() {
