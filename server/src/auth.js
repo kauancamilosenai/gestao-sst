@@ -162,26 +162,47 @@ export function registerAuthRoutes(app, asyncRoute, bad) {
 
   app.patch('/api/auth/users/:id', asyncRoute(async (req, res) => {
     if (req.user.role !== 'admin') return res.status(403).json({ error: 'Somente administradores podem gerenciar contas.' });
-    const { role } = req.body;
-    if (!['admin', 'manager', 'viewer'].includes(role)) throw bad('Selecione um nível de acesso válido.');
-    if (req.params.id === req.user.id && role !== 'admin') {
+    const role = req.body.role == null ? null : String(req.body.role);
+    const fullName = req.body.fullName == null ? null : String(req.body.fullName).trim();
+    const email = req.body.email == null ? null : String(req.body.email).trim().toLowerCase();
+    const password = req.body.password == null ? '' : String(req.body.password);
+    if (role !== null && !['admin', 'manager', 'viewer'].includes(role)) throw bad('Selecione um nível de acesso válido.');
+    if (fullName !== null && (!fullName || fullName.length > 120)) throw bad('Informe um nome válido com até 120 caracteres.');
+    if (email !== null && (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw bad('Informe um e-mail válido.');
+    if (password && (password.length < 12 || password.length > 128)) throw bad('A senha deve ter entre 12 e 128 caracteres.');
+    if (role === null && fullName === null && email === null && !password) throw bad('Informe ao menos um dado para atualizar.');
+    if (req.params.id === req.user.id && role && role !== 'admin') {
       return res.status(400).json({ error: 'Você não pode remover o próprio acesso de administrador.' });
     }
-    const result = await withTransaction(async (client) => {
-      const { rows: [target] } = await client.query('SELECT id,role FROM app_users WHERE id=$1 FOR UPDATE', [req.params.id]);
+    const passwordHash = password ? await hashPassword(password) : null;
+    let result;
+    try { result = await withTransaction(async (client) => {
+      const { rows: [target] } = await client.query('SELECT id,email,full_name,role FROM app_users WHERE id=$1 FOR UPDATE', [req.params.id]);
       if (!target) return 'missing';
-      if (target.role === 'admin' && role !== 'admin') {
+      const nextRole = role || target.role;
+      if (target.role === 'admin' && nextRole !== 'admin') {
         const { rows: [count] } = await client.query("SELECT count(*)::int AS total FROM app_users WHERE role='admin' AND active=true");
         if (count.total <= 1) return 'last-admin';
       }
-      await client.query('UPDATE app_users SET role=$1 WHERE id=$2', [role, target.id]);
+      const nextName = fullName ?? target.full_name;
+      const nextEmail = email ?? target.email;
+      await client.query(`UPDATE app_users SET full_name=$1,email=$2,role=$3,
+        password_hash=COALESCE($4,password_hash) WHERE id=$5`, [nextName, nextEmail, nextRole, passwordHash, target.id]);
+      if (passwordHash) await client.query('DELETE FROM app_sessions WHERE user_id=$1', [target.id]);
       await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details,actor_user_id,actor_name) VALUES($1,$2,$3,$4,$5,$6)', [
-        'user', target.id, 'role_changed', { from: target.role, to: role }, req.user.id, req.user.full_name,
+        'user', target.id, 'updated', { changes: { name: fullName !== null, email: email !== null, role: role !== null, password: Boolean(passwordHash) } }, req.user.id, req.user.full_name,
       ]);
       return 'updated';
-    });
+    }); } catch (error) {
+      if (error.code === '23505') throw bad('Já existe um usuário com esse e-mail.');
+      throw error;
+    }
     if (result === 'missing') return res.status(404).json({ error: 'Conta não encontrada.' });
     if (result === 'last-admin') return res.status(400).json({ error: 'Não é possível remover o último administrador.' });
+    if (email !== null) {
+      const { rows: [updated] } = await pool.query('SELECT id,email,full_name,role FROM app_users WHERE id=$1', [req.params.id]);
+      if (updated && updated.id === req.user.id) req.user = { ...req.user, email: updated.email, full_name: updated.full_name, role: updated.role };
+    }
     res.sendStatus(204);
   }));
 
