@@ -98,6 +98,8 @@ let sessionsLoadError = '';
 let systemHealthStatus = 'Verificando conexão…';
 let settingsDataLoading = false;
 let settingsDataLoaded = false;
+let remoteDataLoaded = false;
+let remoteDataLoadError = '';
 
 function loadSystemPreferences() {
   try {
@@ -189,33 +191,66 @@ async function apiRequest(path, options = {}) {
 }
 
 async function loadRemoteData() {
-  const [contractors, employees] = await Promise.all([
-    apiRequest('/contractors'), apiRequest('/employees'),
-  ]);
-  const [histories, documentLists] = await Promise.all([
-    Promise.all(employees.map((employee) => apiRequest(`/employees/${employee.id}/history`))),
-    Promise.all(employees.map((employee) => apiRequest(`/employees/${employee.id}/documents`))),
-  ]);
-  data.companies = contractors.map((item) => ({
-    id: item.id, name: item.name, cnpj: item.cnpj || '', status: item.status, drivePath: '',
-  }));
-  data.employees = employees.map((item, index) => ({
-    id: item.id, fullName: item.full_name, jobTitle: item.job_title || '',
-    birthDate: item.birth_date || '', companyId: item.contractor_id, status: item.status, drivePath: '',
-    history: histories[index].map((link) => ({
-      companyId: link.contractor_id,
-      startDate: String(link.started_on).slice(0, 10),
-      endDate: link.ended_on ? String(link.ended_on).slice(0, 10) : null,
-    })),
-  }));
-  data.documents = documentLists.flat().map((item) => ({
-    id: item.id, employeeId: item.employee_id, type: item.document_type,
-    issueDate: String(item.issue_date).slice(0, 10), expiresOn: String(item.expires_on).slice(0, 10),
-    manual: item.manual_expiry, isTraining: item.is_training,
-    fileName: item.drive_file_name || 'Cadastro manual · sem arquivo no Drive', driveUrl: item.drive_url || '',
-  }));
-  render();
-  return data;
+  try {
+    const [contractors, employees] = await Promise.all([
+      apiRequest('/contractors'), apiRequest('/employees'),
+    ]);
+    if (!Array.isArray(contractors) || !Array.isArray(employees)) {
+      throw new Error('A API respondeu, mas retornou os registros em um formato inesperado.');
+    }
+    const [histories, documentLists] = await Promise.all([
+      Promise.all(employees.map((employee) => apiRequest(`/employees/${employee.id}/history`))),
+      Promise.all(employees.map((employee) => apiRequest(`/employees/${employee.id}/documents`))),
+    ]);
+    if (histories.some((items) => !Array.isArray(items)) || documentLists.some((items) => !Array.isArray(items))) {
+      throw new Error('A API não conseguiu carregar o histórico ou os documentos dos colaboradores.');
+    }
+    data.companies = contractors.map((item) => ({
+      id: item.id, name: item.name, cnpj: item.cnpj || '', status: item.status, drivePath: '',
+    }));
+    data.employees = employees.map((item, index) => ({
+      id: item.id, fullName: item.full_name, jobTitle: item.job_title || '',
+      birthDate: item.birth_date || '', companyId: item.contractor_id, status: item.status, drivePath: '',
+      history: histories[index].map((link) => ({
+        companyId: link.contractor_id,
+        startDate: String(link.started_on).slice(0, 10),
+        endDate: link.ended_on ? String(link.ended_on).slice(0, 10) : null,
+      })),
+    }));
+    data.documents = documentLists.flat().map((item) => ({
+      id: item.id, employeeId: item.employee_id, type: item.document_type,
+      issueDate: String(item.issue_date).slice(0, 10), expiresOn: String(item.expires_on).slice(0, 10),
+      manual: item.manual_expiry, isTraining: item.is_training,
+      fileName: item.drive_file_name || 'Cadastro manual · sem arquivo no Drive', driveUrl: item.drive_url || '',
+    }));
+    remoteDataLoaded = true;
+    remoteDataLoadError = '';
+    updateDataBanner('connected');
+    render();
+    return data;
+  } catch (error) {
+    remoteDataLoadError = error.message || 'Falha ao carregar os dados do PostgreSQL.';
+    updateDataBanner('error');
+    render();
+    throw error;
+  }
+}
+
+function updateDataBanner(status) {
+  const banner = document.querySelector('#demo-banner');
+  const statusText = document.querySelector('#demo-status-text');
+  const details = document.querySelector('#demo-status-details');
+  if (!banner || !statusText || !details) return;
+  banner.dataset.status = status;
+  if (status === 'connected') {
+    statusText.textContent = 'PostgreSQL conectado';
+    details.textContent = data.companies.length || data.employees.length
+      ? `${data.companies.length} empreiteira(s) · ${data.employees.length} colaborador(es) · ${data.documents.length} documento(s)`
+      : 'Conexão confirmada; ainda não há registros cadastrados.';
+  } else {
+    statusText.textContent = status === 'loading' ? 'Conectando ao PostgreSQL…' : 'Falha ao carregar os dados';
+    details.textContent = status === 'error' ? remoteDataLoadError : '';
+  }
 }
 
 function reportApiError(error) {
@@ -231,8 +266,13 @@ function showToast(message) {
 function render() {
   const activeSection = page === 'company-detail' ? 'companies' : page === 'employee-detail' ? 'employees' : page;
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.page === activeSection));
-  document.querySelector('#nav-company-count').textContent = data.companies.filter((company) => company.status === 'active').length;
-  document.querySelector('#nav-employee-count').textContent = data.employees.filter((employee) => employee.status === 'active').length;
+  document.querySelector('#nav-company-count').textContent = remoteDataLoaded ? data.companies.filter((company) => company.status === 'active').length : '…';
+  document.querySelector('#nav-employee-count').textContent = remoteDataLoaded ? data.employees.filter((employee) => employee.status === 'active').length : '…';
+  if (!remoteDataLoaded) {
+    main.innerHTML = `<section class="surface data-load-state"><strong>${remoteDataLoadError ? 'Não foi possível carregar os registros' : 'Carregando os dados do PostgreSQL…'}</strong><p>${escapeHtml(remoteDataLoadError || 'Aguarde enquanto consultamos empreiteiras, colaboradores e documentos.')}</p>${remoteDataLoadError ? '<button class="button button-light" type="button" data-action="reload-data">Tentar novamente</button>' : ''}</section>`;
+    renderDrawer();
+    return;
+  }
   const companyDetail = page === 'company-detail' ? companyById(record?.id) : null;
   const employeeDetail = page === 'employee-detail' ? employeeById(record?.id) : null;
   const sectionName = activeSection === 'home' ? 'Visão geral' : activeSection === 'companies' ? 'Empreiteiras' : activeSection === 'employees' ? 'Colaboradores' : 'Configurações';

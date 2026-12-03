@@ -26,6 +26,11 @@ function enterApp(user) {
   authScreen.hidden = true;
   appShell.hidden = false;
   demoBanner.hidden = false;
+  demoBanner.dataset.status = 'loading';
+  const statusText = document.querySelector('#demo-status-text');
+  const statusDetails = document.querySelector('#demo-status-details');
+  if (statusText) statusText.textContent = 'Conectando ao PostgreSQL…';
+  if (statusDetails) statusDetails.textContent = '';
   const addUserButton = document.querySelector('[data-auth-action="add-user"]');
   if (addUserButton) addUserButton.hidden = user.role !== 'admin';
   const manageUsersButton = document.querySelector('[data-auth-action="manage-users"]');
