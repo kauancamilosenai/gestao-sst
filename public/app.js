@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'gestao-sst-demo-v1';
+const ACCESSIBILITY_STORAGE_KEY = 'gestao-sst-accessibility-v1';
 const API_BASE = '/api';
 const currentRole = document.body.dataset.userRole || 'viewer';
 const isAdmin = currentRole === 'admin';
@@ -78,6 +79,28 @@ let openDocumentFolders = new Set();
 let employeeFilters = { search: '', companyId: '', status: '', documentState: '' };
 let companyFilters = { search: '', status: '' };
 let expiryDrafts = {};
+let accessibilityPreferences = loadAccessibilityPreferences();
+
+function loadAccessibilityPreferences() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ACCESSIBILITY_STORAGE_KEY) || '{}');
+    return {
+      largeText: Boolean(saved.largeText),
+      highContrast: Boolean(saved.highContrast),
+      reducedMotion: Boolean(saved.reducedMotion),
+    };
+  } catch {
+    return { largeText: false, highContrast: false, reducedMotion: false };
+  }
+}
+
+function applyAccessibilityPreferences() {
+  document.body.classList.toggle('accessibility-large-text', accessibilityPreferences.largeText);
+  document.body.classList.toggle('accessibility-high-contrast', accessibilityPreferences.highContrast);
+  document.body.classList.toggle('accessibility-reduced-motion', accessibilityPreferences.reducedMotion);
+}
+
+applyAccessibilityPreferences();
 
 const main = document.querySelector('#main-content');
 const overlayRoot = document.querySelector('#overlay-root');
@@ -343,6 +366,7 @@ function renderDrawer() {
   if (drawer.type === 'employee') overlayRoot.innerHTML = renderEmployeeDrawer(employeeById(drawer.id));
   if (drawer.type === 'company') overlayRoot.innerHTML = renderCompanyDrawer(companyById(drawer.id));
   if (drawer.type === 'settings') overlayRoot.innerHTML = renderSettingsModal();
+  if (drawer.type === 'accessibility') overlayRoot.innerHTML = renderAccessibilityModal();
   if (drawer.type === 'email-preview') overlayRoot.innerHTML = renderEmailPreview();
   if (drawer.type === 'drive-info') overlayRoot.innerHTML = renderDriveInfo();
 }
@@ -413,6 +437,11 @@ function renderSettingsModal() {
   return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações do resumo"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PROTÓTIPO</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Resumo semanal por e-mail</h2><p>Segunda-feira, às 8h · horário de Brasília</p></div><div class="drawer-body"><form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Personalize o assunto e a abertura do e-mail.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br"></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}"></label><label>Mensagem de abertura<textarea name="intro" rows="3">${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>O que entraria no resumo</h3><small>Documentos dos colaboradores ativos com vencimento nos próximos dois meses ou já vencidos, sem certificado mais recente.</small><button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">Nesta demonstração, as configurações ficam neste navegador. Nenhum e-mail é enviado.</p><button class="button button-primary" style="width:100%">Salvar configurações</button></form></div></section></div>`;
 }
 
+function renderAccessibilityModal() {
+  const option = (key, title, description) => `<label class="accessibility-option"><span><strong>${title}</strong><small>${description}</small></span><input type="checkbox" data-accessibility="${key}" ${accessibilityPreferences[key] ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label>`;
+  return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box accessibility-modal" role="dialog" aria-modal="true" aria-labelledby="accessibility-title"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PREFERÊNCIAS</span><button class="close-button" type="button" data-action="close-overlay" aria-label="Fechar">×</button></div><h2 id="accessibility-title">Configurações e acessibilidade</h2><p>Ajuste a visualização para facilitar o uso do sistema.</p></div><div class="drawer-body"><div class="accessibility-options">${option('largeText', 'Texto ampliado', 'Aumenta o tamanho dos textos e controles.')}${option('highContrast', 'Alto contraste', 'Reforça o contraste entre textos, bordas e fundo.')}${option('reducedMotion', 'Reduzir animações', 'Diminui movimentos e transições na interface.')}</div><p class="settings-note">Suas preferências ficam salvas neste navegador.</p><button class="button button-light" type="button" data-action="reset-accessibility">Restaurar padrão</button></div></div></section>`;
+}
+
 function renderEmailPreview() {
   const pending = getPendingDocuments();
   return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box" role="dialog" aria-label="Prévia do e-mail"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PRÉVIA LOCAL</span><button class="close-button" data-action="close-overlay">×</button></div><h2>${escapeHtml(data.notifications.subject)}</h2><p>Para: ${escapeHtml(data.notifications.recipients || 'destinatários não configurados')}</p></div><div class="drawer-body"><p style="font-size:10px;color:#59675d;line-height:1.6">${escapeHtml(data.notifications.intro)}</p><p style="font-size:9px;color:#88938b">${pending.length} documento(s) precisam de acompanhamento.</p><div class="table-wrap surface"><table><thead><tr><th>EMPREITEIRA</th><th>COLABORADOR</th><th>DOCUMENTO</th><th>VENCIMENTO</th></tr></thead><tbody>${pending.map((document) => { const employee = employeeById(document.employeeId); return `<tr><td>${escapeHtml(companyName(employee.companyId))}</td><td>${escapeHtml(employee.fullName)}</td><td>${escapeHtml(document.type)}</td><td>${formatDate(document.expiresOn)}</td></tr>`; }).join('') || '<tr><td colspan="4">Sem documentos pendentes.</td></tr>'}</tbody></table></div><p class="settings-note">Prévia demonstrativa. Não foi enviado nenhum e-mail.</p></div></div></section>`;
@@ -477,6 +506,12 @@ document.addEventListener('click', (event) => {
   else if (action === 'toggle-doc-form') { showDocumentForm = !showDocumentForm; render(); }
   else if (action === 'save-expiry') saveExpiry(id);
   else if (action === 'open-settings') { drawer = { type: 'settings' }; renderDrawer(); }
+  else if (action === 'open-accessibility') { drawer = { type: 'accessibility' }; renderDrawer(); }
+  else if (action === 'reset-accessibility') {
+    accessibilityPreferences = { largeText: false, highContrast: false, reducedMotion: false };
+    localStorage.removeItem(ACCESSIBILITY_STORAGE_KEY);
+    applyAccessibilityPreferences(); renderDrawer();
+  }
   else if (action === 'email-preview') { drawer = { type: 'email-preview' }; renderDrawer(); }
   else if (action === 'drive-info') { drawer = { type: 'drive-info' }; renderDrawer(); }
   else if (action === 'reload-data') loadRemoteData().then(() => showToast('Dados atualizados do PostgreSQL.')).catch(reportApiError);
@@ -485,6 +520,12 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('change', (event) => {
   const target = event.target;
+  if (target.matches('[data-accessibility]')) {
+    accessibilityPreferences[target.dataset.accessibility] = target.checked;
+    localStorage.setItem(ACCESSIBILITY_STORAGE_KEY, JSON.stringify(accessibilityPreferences));
+    applyAccessibilityPreferences();
+    return;
+  }
   if (!target.matches('[data-filter]')) return;
   const filter = target.dataset.filter;
   if (filter === 'company-status') companyFilters.status = target.value;
