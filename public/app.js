@@ -201,7 +201,7 @@ function render() {
   document.querySelector('#nav-employee-count').textContent = data.employees.filter((employee) => employee.status === 'active').length;
   const companyDetail = page === 'company-detail' ? companyById(record?.id) : null;
   const employeeDetail = page === 'employee-detail' ? employeeById(record?.id) : null;
-  const sectionName = activeSection === 'home' ? 'Visão geral' : activeSection === 'companies' ? 'Empreiteiras' : 'Colaboradores';
+  const sectionName = activeSection === 'home' ? 'Visão geral' : activeSection === 'companies' ? 'Empreiteiras' : activeSection === 'employees' ? 'Colaboradores' : 'Configurações';
   document.querySelector('#breadcrumb-current').textContent = companyDetail ? `Empreiteiras / ${companyDetail.name}`
     : employeeDetail ? `Colaboradores / ${employeeDetail.fullName}` : sectionName;
   document.querySelector('#page-title').textContent = companyDetail?.name || employeeDetail?.fullName
@@ -209,12 +209,32 @@ function render() {
   main.innerHTML = page === 'home' ? renderDashboard()
     : page === 'companies' ? renderCompanies()
     : page === 'employees' ? renderEmployees()
+    : page === 'settings' ? renderSystemSettings()
     : page === 'company-detail' ? renderCompanyPage(companyDetail)
     : renderEmployeePage(employeeDetail);
   main.classList.remove('content-enter');
   void main.offsetWidth;
   main.classList.add('content-enter');
   renderDrawer();
+}
+
+function renderSystemSettings() {
+  const user = loggedInUser;
+  const roleName = ({ admin: 'Administrador', manager: 'Gestor', viewer: 'Consulta' })[user?.role] || 'Usuário';
+  const userName = user?.fullName || 'Usuário';
+  const email = user?.email || '';
+  const preferenceCount = Object.values(accessibilityPreferences).filter(Boolean).length;
+  const preferenceSummary = preferenceCount ? `${preferenceCount} preferência(s) ativa(s)` : 'Padrão';
+  return `<div class="settings-page">
+    <div class="page-lead"><div><div class="eyebrow">SISTEMA</div><p>Perfil, segurança, notificações e preferências de uso.</p></div></div>
+    <section class="settings-profile surface"><span class="avatar settings-profile-avatar">${escapeHtml(initials(userName))}</span><div class="settings-profile-copy"><span class="eyebrow">PERFIL</span><h2>${escapeHtml(userName)}</h2><p>${escapeHtml(email)}</p><span class="pill active">${roleName}</span></div><button class="button button-light" type="button" data-auth-action="change-password">Trocar senha</button></section>
+    <div class="system-settings-grid">
+      <section class="surface system-settings-card"><span class="settings-card-icon">♿</span><div><h2>Acessibilidade</h2><p>Texto, contraste e movimento da interface.</p><small>${preferenceSummary}</small></div><button class="button button-light" type="button" data-action="open-accessibility">Abrir preferências</button></section>
+      <section class="surface system-settings-card"><span class="settings-card-icon">✉</span><div><h2>Gmail e notificações</h2><p>O Gmail ainda não está conectado. Você pode preparar e visualizar o resumo de vencimentos.</p><small>Envio automático indisponível</small></div><button class="button button-light" type="button" data-action="open-settings">Configurar resumo</button></section>
+      <section class="surface system-settings-card"><span class="settings-card-icon">◈</span><div><h2>Conta e segurança</h2><p>Seu acesso é individual e protegido por senha.</p><small>Nível de acesso: ${roleName}</small></div><button class="button button-light" type="button" data-auth-action="change-password">Alterar senha</button></section>
+    </div>
+    <p class="settings-page-note">As preferências de acessibilidade ficam salvas neste navegador. O resumo por e-mail é demonstrativo e não envia mensagens.</p>
+  </div>`;
 }
 
 function renderDashboard() {

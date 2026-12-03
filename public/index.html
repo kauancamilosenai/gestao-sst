@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./identity.css" />
     <link rel="stylesheet" href="./auth.css" />
+    <link rel="stylesheet" href="./settings.css" />
     <script src="./boot.js" defer></script>
   </head>
   <body>
@@ -35,9 +36,10 @@
           <button class="nav-link active" data-page="home"><span class="nav-symbol">⌂</span><span>Visão geral</span></button>
           <button class="nav-link" data-page="companies"><span class="nav-symbol">▤</span><span>Empreiteiras</span><b id="nav-company-count">0</b></button>
           <button class="nav-link" data-page="employees"><span class="nav-symbol">♙</span><span>Colaboradores</span><b id="nav-employee-count">0</b></button>
+          <button class="nav-link" data-page="settings"><span class="nav-symbol">⚙</span><span>Configurações</span></button>
         </nav>
         <div class="sidebar-bottom">
-          <button class="nav-link accessibility-nav-link" type="button" aria-label="Configurações e acessibilidade" data-action="open-accessibility"><span class="nav-symbol">⚙</span><span>Configurações e acessibilidade</span></button>
+          <button class="nav-link accessibility-nav-link" type="button" aria-label="Acessibilidade" data-action="open-accessibility"><span class="nav-symbol">♿</span><span>Acessibilidade</span></button>
           <div class="privacy-card"><span class="privacy-icon">◈</span><div><strong>Sessão protegida</strong><small>Acesso autenticado</small></div></div>
           <div class="signed-user"><span class="avatar avatar-small">EQ</span><span><strong>Equipe de assessoria</strong><small>ambiente local</small></span><span class="more-dot">•••</span></div>
         </div>
@@ -55,7 +57,7 @@
             <button class="button button-light account-button" type="button" data-auth-action="change-password" aria-label="Trocar senha" title="Trocar senha">Trocar senha</button>
             <button class="button button-light account-button" type="button" data-auth-action="logout">Sair</button>
             <button class="icon-button accessibility-header-button" type="button" title="Acessibilidade" aria-label="Abrir configurações de acessibilidade" data-action="open-accessibility">♿</button>
-            <button class="icon-button" title="Configurações de e-mail" data-action="open-settings">⚙</button>
+            <button class="icon-button" type="button" title="Configurações do sistema" aria-label="Abrir configurações do sistema" data-page="settings">⚙</button>
           </div>
         </header>
         <div id="main-content" class="content-area"></div>
