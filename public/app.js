@@ -115,7 +115,7 @@ function loadAccessibilityPreferences() {
   try {
     const saved = JSON.parse(localStorage.getItem(ACCESSIBILITY_STORAGE_KEY) || '{}');
     return {
-      largeText: Boolean(saved.largeText),
+      textSize: Number.isInteger(saved.textSize) && saved.textSize >= 0 && saved.textSize <= 4 ? saved.textSize : (saved.largeText ? 3 : 2),
       highContrast: Boolean(saved.highContrast),
       reducedMotion: Boolean(saved.reducedMotion),
       darkTheme: Boolean(saved.darkTheme),
@@ -126,7 +126,7 @@ function loadAccessibilityPreferences() {
 }
 
 function applyAccessibilityPreferences() {
-  document.body.classList.toggle('accessibility-large-text', accessibilityPreferences.largeText);
+  document.body.dataset.textSize = String(accessibilityPreferences.textSize);
   document.body.classList.toggle('accessibility-high-contrast', accessibilityPreferences.highContrast);
   document.body.classList.toggle('accessibility-reduced-motion', accessibilityPreferences.reducedMotion);
   document.body.classList.toggle('accessibility-dark-theme', accessibilityPreferences.darkTheme);
@@ -579,7 +579,9 @@ function renderSettingsModal() {
 
 function renderAccessibilityModal() {
   const option = (key, title, description) => `<label class="accessibility-option"><span><strong>${title}</strong><small>${description}</small></span><input type="checkbox" data-accessibility="${key}" ${accessibilityPreferences[key] ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label>`;
-  return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box accessibility-modal" role="dialog" aria-modal="true" aria-labelledby="accessibility-title"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PREFERÊNCIAS</span><button class="close-button" type="button" data-action="close-overlay" aria-label="Fechar">×</button></div><h2 id="accessibility-title">Configurações e acessibilidade</h2><p>Ajuste a visualização para facilitar o uso do sistema.</p></div><div class="drawer-body"><div class="accessibility-options"><label class="accessibility-option"><span><strong>Tema da interface</strong><small>Escolha entre o tema claro e o escuro.</small></span><select class="accessibility-theme-select" data-accessibility-theme aria-label="Tema da interface"><option value="light" ${accessibilityPreferences.darkTheme ? '' : 'selected'}>Claro</option><option value="dark" ${accessibilityPreferences.darkTheme ? 'selected' : ''}>Escuro</option></select></label>${option('largeText', 'Texto ampliado', 'Aumenta o tamanho dos textos e controles.')}${option('highContrast', 'Alto contraste', 'Reforça o contraste entre textos, bordas e fundo.')}${option('reducedMotion', 'Reduzir animações', 'Diminui movimentos e transições na interface.')}</div><p class="settings-note">Suas preferências ficam salvas neste navegador.</p><button class="button button-light" type="button" data-action="reset-accessibility">Restaurar padrão</button></div></div></section>`;
+  const textSizeLabels = ['Muito pequeno', 'Pequeno', 'Padrão', 'Grande', 'Muito grande'];
+  const textSize = Math.min(4, Math.max(0, accessibilityPreferences.textSize));
+  return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box accessibility-modal" role="dialog" aria-modal="true" aria-labelledby="accessibility-title"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PREFERÊNCIAS</span><button class="close-button" type="button" data-action="close-overlay" aria-label="Fechar">×</button></div><h2 id="accessibility-title">Configurações e acessibilidade</h2><p>Ajuste a visualização para facilitar o uso do sistema.</p></div><div class="drawer-body"><div class="accessibility-options"><label class="accessibility-option"><span><strong>Tema da interface</strong><small>Escolha entre o tema claro e o escuro.</small></span><select class="accessibility-theme-select" data-accessibility-theme aria-label="Tema da interface"><option value="light" ${accessibilityPreferences.darkTheme ? '' : 'selected'}>Claro</option><option value="dark" ${accessibilityPreferences.darkTheme ? 'selected' : ''}>Escuro</option></select></label><div class="accessibility-option accessibility-text-size"><div class="accessibility-text-size-heading"><strong>Tamanho do texto</strong><output data-text-size-label for="accessibility-text-size">${textSizeLabels[textSize]}</output></div><input id="accessibility-text-size" type="range" min="0" max="4" step="1" value="${textSize}" data-text-size aria-label="Tamanho do texto" aria-valuetext="${textSizeLabels[textSize]}"><div class="accessibility-text-size-labels" aria-hidden="true">${textSizeLabels.map((label) => `<span>${label}</span>`).join('')}</div></div>${option('highContrast', 'Alto contraste', 'Reforça o contraste entre textos, bordas e fundo.')}${option('reducedMotion', 'Reduzir animações', 'Diminui movimentos e transições na interface.')}</div><p class="settings-note">Suas preferências ficam salvas neste navegador.</p><button class="button button-light" type="button" data-action="reset-accessibility">Restaurar padrão</button></div></div></section>`;
 }
 
 function renderEmailPreview() {
@@ -649,7 +651,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'open-settings') { drawer = { type: 'settings' }; renderDrawer(); }
   else if (action === 'open-accessibility') { drawer = { type: 'accessibility' }; renderDrawer(); }
   else if (action === 'reset-accessibility') {
-    accessibilityPreferences = { largeText: false, highContrast: false, reducedMotion: false, darkTheme: false };
+    accessibilityPreferences = { textSize: 2, highContrast: false, reducedMotion: false, darkTheme: false };
     localStorage.removeItem(ACCESSIBILITY_STORAGE_KEY);
     applyAccessibilityPreferences(); renderDrawer();
   }
@@ -673,6 +675,17 @@ document.addEventListener('change', (event) => {
     accessibilityPreferences.darkTheme = target.value === 'dark';
     localStorage.setItem(ACCESSIBILITY_STORAGE_KEY, JSON.stringify(accessibilityPreferences));
     applyAccessibilityPreferences();
+    return;
+  }
+  if (target.matches('[data-text-size]')) {
+    accessibilityPreferences.textSize = Number(target.value);
+    localStorage.setItem(ACCESSIBILITY_STORAGE_KEY, JSON.stringify(accessibilityPreferences));
+    document.body.dataset.textSize = target.value;
+    const label = target.parentElement.querySelector('[data-text-size-label]');
+    const labels = ['Muito pequeno', 'Pequeno', 'Padrão', 'Grande', 'Muito grande'];
+    label.value = labels[accessibilityPreferences.textSize];
+    label.textContent = labels[accessibilityPreferences.textSize];
+    target.setAttribute('aria-valuetext', labels[accessibilityPreferences.textSize]);
     return;
   }
   if (target.matches('[data-accessibility]')) {
