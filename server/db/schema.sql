@@ -38,9 +38,13 @@ CREATE TABLE IF NOT EXISTS contractors (
   name text NOT NULL,
   cnpj text,
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+  created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  created_by_name text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE contractors ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL;
+ALTER TABLE contractors ADD COLUMN IF NOT EXISTS created_by_name text;
 
 CREATE TABLE IF NOT EXISTS employees (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -49,9 +53,13 @@ CREATE TABLE IF NOT EXISTS employees (
   job_title text NOT NULL DEFAULT '',
   birth_date date,
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+  created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  created_by_name text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS created_by_name text;
 CREATE INDEX IF NOT EXISTS employees_contractor_idx ON employees(contractor_id);
 CREATE INDEX IF NOT EXISTS employees_name_idx ON employees USING gin (to_tsvector('simple', full_name));
 
@@ -61,8 +69,12 @@ CREATE TABLE IF NOT EXISTS employee_contractor_history (
   contractor_id uuid NOT NULL REFERENCES contractors(id) ON DELETE RESTRICT,
   started_on date NOT NULL DEFAULT CURRENT_DATE,
   ended_on date,
+  created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  created_by_name text,
   CHECK (ended_on IS NULL OR ended_on >= started_on)
 );
+ALTER TABLE employee_contractor_history ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL;
+ALTER TABLE employee_contractor_history ADD COLUMN IF NOT EXISTS created_by_name text;
 CREATE UNIQUE INDEX IF NOT EXISTS employee_one_current_contractor
   ON employee_contractor_history(employee_id) WHERE ended_on IS NULL;
 
@@ -76,10 +88,14 @@ CREATE TABLE IF NOT EXISTS documents (
   drive_file_name text,
   drive_url text,
   is_training boolean NOT NULL DEFAULT false,
+  created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  created_by_name text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CHECK (expires_on >= issue_date)
 );
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS created_by_name text;
 CREATE INDEX IF NOT EXISTS documents_employee_expiry_idx ON documents(employee_id, expires_on);
 CREATE INDEX IF NOT EXISTS documents_issue_date_idx ON documents(issue_date) WHERE is_training;
 
@@ -89,7 +105,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
   entity_id uuid NOT NULL,
   action text NOT NULL,
   details jsonb NOT NULL DEFAULT '{}'::jsonb,
+  actor_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  actor_name text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS actor_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL;
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS actor_name text;
 CREATE INDEX IF NOT EXISTS audit_log_entity_idx ON audit_log(entity_type, entity_id, created_at DESC);
 

@@ -113,8 +113,8 @@ export function registerAuthRoutes(app, asyncRoute, bad) {
       const { rows: [updated] } = await client.query(
         'UPDATE app_users SET full_name=$1 WHERE id=$2 RETURNING id,email,full_name,role', [fullName, req.user.id],
       );
-      await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
-        'user', req.user.id, 'profile_updated', { fullName },
+      await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details,actor_user_id,actor_name) VALUES($1,$2,$3,$4,$5,$6)', [
+        'user', req.user.id, 'profile_updated', { fullName }, req.user.id, req.user.full_name,
       ]);
       return updated;
     });
@@ -175,8 +175,8 @@ export function registerAuthRoutes(app, asyncRoute, bad) {
         if (count.total <= 1) return 'last-admin';
       }
       await client.query('UPDATE app_users SET role=$1 WHERE id=$2', [role, target.id]);
-      await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
-        'user', target.id, 'role_changed', { from: target.role, to: role },
+      await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details,actor_user_id,actor_name) VALUES($1,$2,$3,$4,$5,$6)', [
+        'user', target.id, 'role_changed', { from: target.role, to: role }, req.user.id, req.user.full_name,
       ]);
       return 'updated';
     });
@@ -195,8 +195,8 @@ export function registerAuthRoutes(app, asyncRoute, bad) {
         const { rows: [count] } = await client.query("SELECT count(*)::int AS total FROM app_users WHERE role='admin' AND active=true");
         if (count.total <= 1) return 'last-admin';
       }
-      await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
-        'user', target.id, 'deleted', { email: target.email },
+      await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details,actor_user_id,actor_name) VALUES($1,$2,$3,$4,$5,$6)', [
+        'user', target.id, 'deleted', { email: target.email }, req.user.id, req.user.full_name,
       ]);
       await client.query('DELETE FROM app_users WHERE id=$1', [target.id]);
       return 'deleted';

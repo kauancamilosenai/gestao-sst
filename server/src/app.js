@@ -18,8 +18,9 @@ const requireRole = (...roles) => (req, res, next) => {
   if (!roles.includes(req.user?.role)) return res.status(403).json({ error: 'Seu nível de acesso não permite essa ação.' });
   next();
 };
-const audit = (client, type, id, action, details = {}) => client.query(
-  'INSERT INTO audit_log(entity_type, entity_id, action, details) VALUES($1,$2,$3,$4)', [type, id, action, details]);
+const audit = (client, actor, type, id, action, details = {}) => client.query(
+  'INSERT INTO audit_log(entity_type,entity_id,action,details,actor_user_id,actor_name) VALUES($1,$2,$3,$4,$5,$6)',
+  [type, id, action, details, actor.id, actor.full_name]);
 
 let vercelInitialization;
 if (process.env.VERCEL) {
@@ -54,8 +55,8 @@ app.post('/api/contractors', requireRole('admin', 'manager'), asyncRoute(async (
   const { name, cnpj = null } = req.body;
   if (!name?.trim()) throw bad('Informe o nome da empreiteira.');
   const result = await withTransaction(async (client) => {
-    const { rows: [row] } = await client.query('INSERT INTO contractors(name,cnpj) VALUES($1,$2) RETURNING *', [name.trim(), cnpj]);
-    await audit(client, 'contractor', row.id, 'created'); return row;
+    const { rows: [row] } = await client.query('INSERT INTO contractors(name,cnpj,created_by_user_id,created_by_name) VALUES($1,$2,$3,$4) RETURNING *', [name.trim(), cnpj, req.user.id, req.user.full_name]);
+    await audit(client, req.user, 'contractor', row.id, 'created'); return row;
   });
   res.status(201).json(result);
 }));
@@ -69,8 +70,8 @@ app.delete('/api/contractors/:id', requireRole('admin'), asyncRoute(async (req, 
     const { rowCount: documentsDeleted } = await client.query('DELETE FROM documents WHERE employee_id=ANY($1::uuid[])', [employeeIds]);
     await client.query('DELETE FROM employee_contractor_history WHERE contractor_id=$1 OR employee_id=ANY($2::uuid[])', [company.id, employeeIds]);
     await client.query('DELETE FROM employees WHERE contractor_id=$1', [company.id]);
-    await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
-      'contractor', company.id, 'deleted', { employeesDeleted: employeeIds.length, documentsDeleted },
+    await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details,actor_user_id,actor_name) VALUES($1,$2,$3,$4,$5,$6)', [
+      'contractor', company.id, 'deleted', { employeesDeleted: employeeIds.length, documentsDeleted }, req.user.id, req.user.full_name,
     ]);
     await client.query('DELETE FROM contractors WHERE id=$1', [company.id]);
     return { employeesDeleted: employeeIds.length, documentsDeleted };
@@ -89,7 +90,7 @@ app.patch('/api/contractors/:id/status', requireRole('admin', 'manager'), asyncR
       await client.query("UPDATE employees SET status='inactive',updated_at=now() WHERE contractor_id=$1 AND status='active'", [company.id]);
       await client.query('UPDATE employee_contractor_history SET ended_on=CURRENT_DATE WHERE contractor_id=$1 AND ended_on IS NULL', [company.id]);
     }
-    await audit(client, 'contractor', company.id, 'status_changed', { status }); return company;
+    await audit(client, req.user, 'contractor', company.id, 'status_changed', { status }); return company;
   });
   if (!result) return res.sendStatus(404);
   res.json(result);
@@ -123,10 +124,10 @@ app.post('/api/employees', requireRole('admin', 'manager'), asyncRoute(async (re
   const row = await withTransaction(async (client) => {
     const { rows: [company] } = await client.query("SELECT id FROM contractors WHERE id=$1 AND status='active'", [contractorId]);
     if (!company) throw bad('Empreiteira não encontrada ou desligada.');
-    const { rows: [employee] } = await client.query(`INSERT INTO employees(contractor_id,full_name,job_title,birth_date)
-      VALUES($1,$2,$3,$4) RETURNING *`, [contractorId, fullName.trim(), jobTitle, birthDate]);
-    await client.query('INSERT INTO employee_contractor_history(employee_id,contractor_id) VALUES($1,$2)', [employee.id, contractorId]);
-    await audit(client, 'employee', employee.id, 'created', { contractorId }); return employee;
+    const { rows: [employee] } = await client.query(`INSERT INTO employees(contractor_id,full_name,job_title,birth_date,created_by_user_id,created_by_name)
+      VALUES($1,$2,$3,$4,$5,$6) RETURNING *`, [contractorId, fullName.trim(), jobTitle, birthDate, req.user.id, req.user.full_name]);
+    await client.query('INSERT INTO employee_contractor_history(employee_id,contractor_id,created_by_user_id,created_by_name) VALUES($1,$2,$3,$4)', [employee.id, contractorId, req.user.id, req.user.full_name]);
+    await audit(client, req.user, 'employee', employee.id, 'created', { contractorId }); return employee;
   });
   res.status(201).json(row);
 }));
@@ -137,8 +138,8 @@ app.delete('/api/employees/:id', requireRole('admin'), asyncRoute(async (req, re
     if (!employee) return null;
     const { rowCount: documentsDeleted } = await client.query('DELETE FROM documents WHERE employee_id=$1', [employee.id]);
     await client.query('DELETE FROM employee_contractor_history WHERE employee_id=$1', [employee.id]);
-    await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
-      'employee', employee.id, 'deleted', { documentsDeleted },
+    await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details,actor_user_id,actor_name) VALUES($1,$2,$3,$4,$5,$6)', [
+      'employee', employee.id, 'deleted', { documentsDeleted }, req.user.id, req.user.full_name,
     ]);
     await client.query('DELETE FROM employees WHERE id=$1', [employee.id]);
     return { documentsDeleted };
@@ -162,7 +163,7 @@ app.patch('/api/employees/:id/status', requireRole('admin', 'manager'), asyncRou
       await client.query('UPDATE employee_contractor_history SET ended_on=CURRENT_DATE WHERE employee_id=$1 AND ended_on IS NULL', [current.id]);
     }
     const { rows: [row] } = await client.query('UPDATE employees SET status=$1,updated_at=now() WHERE id=$2 RETURNING *', [status, req.params.id]);
-    await audit(client, 'employee', row.id, 'status_changed', { status }); return row;
+    await audit(client, req.user, 'employee', row.id, 'status_changed', { status }); return row;
   });
   if (!result) return res.sendStatus(404);
   res.json(result);
@@ -179,9 +180,9 @@ app.post('/api/employees/:id/transfer', requireRole('admin', 'manager'), asyncRo
     if (!target) throw bad('Empreiteira de destino não encontrada ou desligada.');
     if (current.contractor_id === contractorId) throw bad('O colaborador já pertence a essa empreiteira.');
     await client.query('UPDATE employee_contractor_history SET ended_on=CURRENT_DATE WHERE employee_id=$1 AND ended_on IS NULL', [current.id]);
-    await client.query('INSERT INTO employee_contractor_history(employee_id,contractor_id) VALUES($1,$2)', [current.id, contractorId]);
+    await client.query('INSERT INTO employee_contractor_history(employee_id,contractor_id,created_by_user_id,created_by_name) VALUES($1,$2,$3,$4)', [current.id, contractorId, req.user.id, req.user.full_name]);
     const { rows: [updated] } = await client.query('UPDATE employees SET contractor_id=$1,updated_at=now() WHERE id=$2 RETURNING *', [contractorId, current.id]);
-    await audit(client, 'employee', current.id, 'transferred', { from: current.contractor_id, to: contractorId }); return updated;
+    await audit(client, req.user, 'employee', current.id, 'transferred', { from: current.contractor_id, to: contractorId }); return updated;
   });
   if (!employee) return res.sendStatus(404);
   res.json(employee);
@@ -208,9 +209,9 @@ app.post('/api/employees/:id/documents', requireRole('admin', 'manager'), asyncR
   const row = await withTransaction(async (client) => {
     const { rows: [person] } = await client.query('SELECT id FROM employees WHERE id=$1', [req.params.id]);
     if (!person) return null;
-    const { rows: [doc] } = await client.query(`INSERT INTO documents(employee_id,document_type,issue_date,expires_on,manual_expiry,drive_file_name,drive_url,is_training)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`, [person.id, documentType.trim(), issueDate, expiry, manualExpiry, driveFileName, driveUrl, Boolean(isTraining)]);
-    await audit(client, 'document', doc.id, 'created', { employeeId: person.id }); return doc;
+    const { rows: [doc] } = await client.query(`INSERT INTO documents(employee_id,document_type,issue_date,expires_on,manual_expiry,drive_file_name,drive_url,is_training,created_by_user_id,created_by_name)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`, [person.id, documentType.trim(), issueDate, expiry, manualExpiry, driveFileName, driveUrl, Boolean(isTraining), req.user.id, req.user.full_name]);
+    await audit(client, req.user, 'document', doc.id, 'created', { employeeId: person.id }); return doc;
   });
   if (!row) return res.sendStatus(404);
   res.status(201).json(row);
@@ -221,7 +222,7 @@ app.patch('/api/documents/:id/expiry', requireRole('admin', 'manager'), asyncRou
   if (!isISODate(expiresOn)) throw bad('Informe uma data válida (AAAA-MM-DD).');
   const result = await withTransaction(async (client) => {
     const { rows: [doc] } = await client.query('UPDATE documents SET expires_on=$1,manual_expiry=true,updated_at=now() WHERE id=$2 AND issue_date <= $1 RETURNING *', [expiresOn, req.params.id]);
-    if (doc) await audit(client, 'document', doc.id, 'expiry_changed', { expiresOn }); return doc;
+    if (doc) await audit(client, req.user, 'document', doc.id, 'expiry_changed', { expiresOn }); return doc;
   });
   if (!result) return res.status(404).json({ error: 'Documento não encontrado.' });
   res.json(result);
@@ -231,8 +232,8 @@ app.delete('/api/documents/:id', requireRole('admin'), asyncRoute(async (req, re
   const result = await withTransaction(async (client) => {
     const { rows: [document] } = await client.query('SELECT id,document_type FROM documents WHERE id=$1 FOR UPDATE', [req.params.id]);
     if (!document) return null;
-    await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details) VALUES($1,$2,$3,$4)', [
-      'document', document.id, 'deleted', { documentType: document.document_type },
+    await client.query('INSERT INTO audit_log(entity_type,entity_id,action,details,actor_user_id,actor_name) VALUES($1,$2,$3,$4,$5,$6)', [
+      'document', document.id, 'deleted', { documentType: document.document_type }, req.user.id, req.user.full_name,
     ]);
     await client.query('DELETE FROM documents WHERE id=$1', [document.id]);
     return true;
