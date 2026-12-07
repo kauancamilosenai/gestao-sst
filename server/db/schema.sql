@@ -85,8 +85,6 @@ CREATE TABLE IF NOT EXISTS documents (
   issue_date date NOT NULL,
   expires_on date NOT NULL,
   manual_expiry boolean NOT NULL DEFAULT false,
-  drive_file_name text,
-  drive_url text,
   is_training boolean NOT NULL DEFAULT false,
   created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
   created_by_name text,
@@ -98,6 +96,25 @@ ALTER TABLE documents ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCE
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS created_by_name text;
 CREATE INDEX IF NOT EXISTS documents_employee_expiry_idx ON documents(employee_id, expires_on);
 CREATE INDEX IF NOT EXISTS documents_issue_date_idx ON documents(issue_date) WHERE is_training;
+
+CREATE TABLE IF NOT EXISTS google_drive_connection (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  refresh_token text NOT NULL,
+  account_email text,
+  connected_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  connected_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS google_drive_oauth_states (
+  state_hash text PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  scope text NOT NULL,
+  expires_at timestamptz NOT NULL
+);
+ALTER TABLE google_drive_oauth_states ADD COLUMN IF NOT EXISTS scope text;
+DELETE FROM google_drive_oauth_states WHERE scope IS NULL;
+ALTER TABLE google_drive_oauth_states ALTER COLUMN scope SET NOT NULL;
+CREATE INDEX IF NOT EXISTS google_drive_oauth_states_expiry_idx ON google_drive_oauth_states(expires_at);
 
 CREATE TABLE IF NOT EXISTS audit_log (
   id bigserial PRIMARY KEY,

@@ -192,6 +192,11 @@ async function apiRequest(path, options = {}) {
   return payload;
 }
 
+async function safeLoadDriveStatus() {
+  try { await loadDriveStatus(); }
+  catch (error) { console.warn('Google Drive indisponível:', error.message); }
+}
+
 async function loadRemoteData() {
   try {
     const [contractors, employees] = await Promise.all([
@@ -224,7 +229,7 @@ async function loadRemoteData() {
       id: item.id, employeeId: item.employee_id, type: item.document_type,
       issueDate: String(item.issue_date).slice(0, 10), expiresOn: String(item.expires_on).slice(0, 10),
       manual: item.manual_expiry, isTraining: item.is_training, createdByName: item.created_by_name || '',
-      fileName: item.drive_file_name || 'Cadastro manual · sem arquivo no Drive', driveUrl: item.drive_url || '',
+      fileName: 'Criado no Gestão SST',
     }));
     remoteDataLoaded = true;
     remoteDataLoadError = '';
@@ -532,7 +537,7 @@ function renderEmployeeDrawer(employee) {
 
 function renderDocument(document) {
   const status = expiryStatus(document);
-  return `<article class="doc-card"><div class="doc-card-top"><span class="file-icon ${status}">▤</span><span class="doc-title"><strong>${escapeHtml(document.type)}</strong><small>${escapeHtml(document.fileName || 'Documento cadastrado manualmente')}</small><small class="record-author">${creatorText(document.createdByName)}</small></span><span class="pill ${status}">${statusText(status)}</span></div><div class="doc-dates"><span>Emitido<strong>${formatDate(document.issueDate)}</strong></span><span>Vence<strong>${formatDate(document.expiresOn)}</strong></span>${document.manual ? '<span class="pill active">Data ajustada</span>' : ''}</div>${canManageRecords ? `<div class="expiry-editor"><input type="date" data-expiry-draft="${document.id}" value="${formatInputDate(expiryDrafts[document.id] || document.expiresOn)}" aria-label="Editar vencimento"><button class="mini-button" data-action="save-expiry" data-id="${document.id}">Salvar data</button></div>` : ''}<div class="doc-links"><button data-action="drive-info">↗ Ver certificado</button><button data-action="drive-info">Abrir pasta ↗</button>${isAdmin ? `<button data-action="delete-document" data-id="${document.id}">Excluir documento</button>` : ''}</div></article>`;
+  return `<article class="doc-card"><div class="doc-card-top"><span class="file-icon ${status}">▤</span><span class="doc-title"><strong>${escapeHtml(document.type)}</strong><small>${escapeHtml(document.fileName || 'Criado no Gestão SST')}</small><small class="record-author">${creatorText(document.createdByName)}</small></span><span class="pill ${status}">${statusText(status)}</span></div><div class="doc-dates"><span>Emitido<strong>${formatDate(document.issueDate)}</strong></span><span>Vence<strong>${formatDate(document.expiresOn)}</strong></span>${document.manual ? '<span class="pill active">Data ajustada</span>' : ''}</div>${canManageRecords ? `<div class="expiry-editor"><input type="date" data-expiry-draft="${document.id}" value="${formatInputDate(expiryDrafts[document.id] || document.expiresOn)}" aria-label="Editar vencimento"><button class="mini-button" data-action="save-expiry" data-id="${document.id}">Salvar data</button></div>` : ''}${isAdmin ? `<div class="doc-links"><button data-action="delete-document" data-id="${document.id}">Excluir documento do Gestão SST</button></div>` : ''}</article>`;
 }
 
 function renderDocumentFolders(employeeId) {
@@ -558,7 +563,7 @@ function renderDocumentFolders(employeeId) {
 
 function renderDocumentForm() {
   const types = ['Ordem de serviço', 'ASO', 'Ficha de EPI', 'Termo de uniforme', 'NR-06', 'NR-10', 'NR-11', 'NR-12', 'NR-18', 'NR-33', 'NR-35', 'Autorização para trabalho em altura'];
-  return `<form class="form-grid" data-form="document"><label class="field">Tipo de documento<select name="type">${types.map((type) => `<option>${type}</option>`).join('')}</select></label><label class="field">Data de emissão<input name="issueDate" type="date" required><small>O sistema sugere o vencimento dois anos depois.</small></label><label class="field">Vencimento manual <small>opcional</small><input name="expiresOn" type="date"></label><button class="button button-primary">Salvar documento</button></form>`;
+  return `<form class="form-grid" data-form="document"><label class="field">Tipo de documento<select name="type">${types.map((type) => `<option>${type}</option>`).join('')}</select></label><label class="field">Data de emissão<input name="issueDate" type="date" required><small>O sistema sugere o vencimento dois anos depois.</small></label><label class="field">Vencimento manual <small>opcional</small><input name="expiresOn" type="date"></label><p class="hint">Este cadastro fica no Gestão SST e não modifica o Google Drive.</p><button class="button button-primary">Salvar no sistema</button></form>`;
 }
 
 function renderCompanyDrawer(company) {
@@ -591,7 +596,9 @@ function renderEmailPreview() {
 }
 
 function renderDriveInfo() {
-  return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box" role="dialog" aria-label="Integração com Google Drive"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">INTEGRAÇÃO</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Google Drive</h2><p>A conexão real será habilitada na versão integrada.</p></div><div class="drawer-body"><div class="settings-group"><h3>Como os arquivos serão reconhecidos</h3><small>Empreiteira → Funcionários ativos/desligados → pasta do colaborador → pasta do documento → PNG com nome no padrão DD.MM.AAAA - TIPO.</small><small>O nome da pasta identifica o colaborador. A data e o tipo são lidos do nome do PNG; o vencimento é calculado em dois anos e pode ser ajustado manualmente.</small></div><p class="settings-note">Este MVP não acessa sua conta Google e não abre arquivos reais. Os botões mostram apenas o fluxo previsto.</p><button class="button button-light" data-action="close-overlay">Entendi</button></div></div></section>`;
+  const folderId = drawer?.folderId || 'root';
+  const folderName = drawer?.folderName || 'Meu Drive';
+  return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box drive-browser" role="dialog" aria-label="Google Drive somente leitura"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">SOMENTE LEITURA</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Google Drive</h2><p>Consulte e visualize itens da conta conectada. O sistema não altera o Drive.</p></div><div class="drawer-body"><div id="drive-status" class="settings-group"><h3>Conferindo conexão…</h3></div>${isAdmin ? '<div class="action-stack"><button class="button button-primary" data-action="connect-drive">Conectar conta para consulta</button><button class="button button-light" data-action="disconnect-drive" hidden>Desconectar</button></div>' : ''}<form class="drive-search" data-form="drive-search"><input name="query" type="search" minlength="2" maxlength="120" placeholder="Buscar arquivos no Drive" aria-label="Buscar arquivos no Drive"><button class="button button-light">Buscar</button></form><div class="drive-browser-toolbar"><button class="button button-light" data-action="drive-root">Meu Drive</button><strong>${escapeHtml(folderName)}</strong><button class="button button-light" data-action="drive-back" hidden>← Voltar</button></div><div id="drive-files" class="drive-files" data-folder-id="${escapeHtml(folderId)}"><p class="settings-note">Carregando itens do Drive…</p></div><button class="button button-light" data-action="close-overlay">Fechar</button></div></div></section>`;
 }
 
 function openCompanyPage(id) {
@@ -659,7 +666,14 @@ document.addEventListener('click', (event) => {
   else if (action === 'refresh-settings') { settingsDataLoaded = false; loadSettingsData(true); }
   else if (action === 'logout-other-sessions') endOtherSessions();
   else if (action === 'email-preview') { drawer = { type: 'email-preview' }; renderDrawer(); }
-  else if (action === 'drive-info') { drawer = { type: 'drive-info' }; renderDrawer(); }
+  else if (action === 'drive-info') { drawer = { type: 'drive-info', folderId: 'root', folderName: 'Meu Drive', parentFolderId: '' }; renderDrawer(); loadDriveStatus(); }
+  else if (action === 'drive-open-folder') loadDriveFolder(id, value);
+  else if (action === 'drive-root') loadDriveFolder('root');
+  else if (action === 'drive-back') {
+    const previous = drawer?.folderTrail?.pop();
+    if (previous) loadDriveFolder(previous.id, previous.name);
+    else loadDriveFolder('root');
+  }
   else if (action === 'reload-data') loadRemoteData().then(() => showToast('Dados atualizados do PostgreSQL.')).catch(reportApiError);
   else if (action === 'reset-demo') resetDemo();
 });
@@ -716,7 +730,7 @@ document.addEventListener('input', (event) => {
   if (page === 'employees') main.innerHTML = renderEmployees();
   else main.innerHTML = renderCompanies();
   const nextInput = document.querySelector(focusSelector);
-  if (nextInput) { nextInput.focus(); nextInput.setSelectionRange(cursor, cursor); }
+  if (nextInput && nextInput.type !== 'file') { nextInput.focus(); if (typeof nextInput.setSelectionRange === 'function') nextInput.setSelectionRange(cursor, cursor); }
 });
 
 document.addEventListener('submit', (event) => {
@@ -729,6 +743,15 @@ document.addEventListener('submit', (event) => {
   if (form.dataset.form === 'document') createDocument(values);
   if (form.dataset.form === 'notifications') saveNotifications(values);
   if (form.dataset.form === 'profile') updateProfile(values);
+  if (form.dataset.form === 'drive-search' && values.query?.trim()) searchDriveFiles(values.query.trim());
+});
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-action="connect-drive"], [data-action="disconnect-drive"]');
+  if (!button) return;
+  event.preventDefault();
+  if (button.dataset.action === 'connect-drive') connectDrive();
+  if (button.dataset.action === 'disconnect-drive') disconnectDrive();
 });
 
 document.addEventListener('keydown', (event) => {
@@ -774,8 +797,86 @@ async function createDocument(values) {
     await apiRequest(`/employees/${employee.id}/documents`, { method: 'POST', body: {
       documentType: type, issueDate: values.issueDate, expiresOn: values.expiresOn || null, isTraining,
     } });
-    showDocumentForm = false; await loadRemoteData(); renderDrawer(); showToast('Documento cadastrado no PostgreSQL.');
+    showDocumentForm = false; await loadRemoteData(); renderDrawer(); showToast('Documento criado no Gestão SST. O Google Drive não foi modificado.');
   } catch (error) { reportApiError(error); }
+}
+
+async function loadDriveStatus() {
+  const target = document.querySelector('#drive-status');
+  if (!target) return;
+  try {
+    const status = await apiRequest('/drive/status');
+    const headerStatus = document.querySelector('.connection-state span');
+    if (headerStatus) headerStatus.textContent = status.connected ? 'Drive conectado · somente leitura' : 'Drive não conectado';
+    target.innerHTML = status.connected
+      ? '<h3>Drive conectado</h3><small>Permissão somente leitura. Você pode consultar pastas e abrir arquivos.</small>'
+      : `<h3>Drive ${status.configured ? 'desconectado' : 'aguardando configuração'}</h3><small>${status.configured ? 'Um administrador precisa conectar a conta Google da empresa.' : 'Configure OAuth do Google no ambiente da API para habilitar a conexão.'}</small>`;
+    document.querySelector('[data-action="connect-drive"]')?.toggleAttribute('hidden', !status.configured);
+    document.querySelector('[data-action="disconnect-drive"]')?.toggleAttribute('hidden', !status.connected);
+    if (status.connected) loadDriveFolder(document.querySelector('#drive-files')?.dataset.folderId || drawer?.folderId || 'root');
+    else {
+      const files = document.querySelector('#drive-files');
+      if (files) files.innerHTML = '<p class="settings-note">Conecte uma conta para consultar os arquivos.</p>';
+    }
+  } catch (error) { target.innerHTML = `<h3>Não foi possível verificar a conexão</h3><small>${escapeHtml(error.message)}</small>`; }
+}
+
+safeLoadDriveStatus();
+
+async function loadDriveFolder(folderId = 'root', folderName = 'Meu Drive') {
+  const target = document.querySelector('#drive-files');
+  if (!target) return;
+  const currentFolderId = drawer?.folderId || 'root';
+  const navigatingBack = drawer?.type === 'drive-info' && drawer.folderTrail?.at(-1)?.id === folderId;
+  if (drawer?.type === 'drive-info' && currentFolderId !== folderId && !navigatingBack) {
+    drawer.folderTrail ||= [];
+    if (folderId === 'root') drawer.folderTrail.length = 0;
+    else if (drawer.folderTrail.at(-1)?.id !== folderId && currentFolderId !== (drawer.folderTrail.at(-1)?.id || 'root')) {
+      drawer.folderTrail.push({ id: currentFolderId, name: drawer.folderName || 'Meu Drive' });
+    }
+  }
+  target.innerHTML = '<p class="settings-note">Carregando itens do Drive…</p>';
+  try {
+    const result = await apiRequest(`/drive/files?folderId=${encodeURIComponent(folderId)}`);
+    target.innerHTML = result.files?.length ? result.files.map((file) => {
+      const isFolder = file.mimeType === 'application/vnd.google-apps.folder';
+      const modified = file.modifiedTime ? new Date(file.modifiedTime).toLocaleDateString('pt-BR') : '';
+      return `<article class="drive-file-row"><span class="drive-file-icon">${isFolder ? '▰' : '▤'}</span><span class="drive-file-copy"><strong>${escapeHtml(file.name || 'Sem nome')}</strong><small>${isFolder ? 'Pasta' : escapeHtml(file.mimeType || 'Arquivo')}${modified ? ` · Atualizado ${escapeHtml(modified)}` : ''}</small></span>${isFolder
+        ? `<button class="button button-light" data-action="drive-open-folder" data-id="${escapeHtml(file.id)}" data-value="${escapeHtml(file.name)}">Abrir</button>`
+        : file.webViewLink ? `<a class="button button-light" href="${escapeHtml(file.webViewLink)}" target="_blank" rel="noopener noreferrer">Visualizar</a>` : '<span class="settings-note">Sem link disponível</span>'}</article>`;
+    }).join('') : '<p class="settings-note">Nenhum item encontrado nesta pasta.</p>';
+    const title = document.querySelector('.drive-browser-toolbar strong');
+    if (title) title.textContent = folderName;
+    const back = document.querySelector('[data-action="drive-back"]');
+    if (back) {
+      back.toggleAttribute('hidden', !(drawer?.folderTrail?.length));
+    }
+    if (drawer?.type === 'drive-info') {
+      if (navigatingBack) drawer.folderTrail.pop();
+      Object.assign(drawer, { folderId, folderName });
+    }
+  } catch (error) { target.innerHTML = `<p class="settings-note">${escapeHtml(error.message)}</p>`; }
+}
+
+async function searchDriveFiles(query) {
+  const target = document.querySelector('#drive-files');
+  if (!target) return;
+  target.innerHTML = '<p class="settings-note">Buscando no Drive…</p>';
+  try {
+    const result = await apiRequest(`/drive/search?q=${encodeURIComponent(query)}`);
+    target.innerHTML = result.files?.length ? result.files.map((file) => `<article class="drive-file-row"><span class="drive-file-icon">${file.mimeType === 'application/vnd.google-apps.folder' ? '▰' : '▤'}</span><span class="drive-file-copy"><strong>${escapeHtml(file.name || 'Sem nome')}</strong><small>${escapeHtml(file.mimeType || 'Arquivo')}</small></span>${file.webViewLink ? `<a class="button button-light" href="${escapeHtml(file.webViewLink)}" target="_blank" rel="noopener noreferrer">Visualizar</a>` : '<span class="settings-note">Sem link disponível</span>'}</article>`).join('') : '<p class="settings-note">Nenhum resultado encontrado.</p>';
+  } catch (error) { target.innerHTML = `<p class="settings-note">${escapeHtml(error.message)}</p>`; }
+}
+
+async function connectDrive() {
+  try { const { url } = await apiRequest('/drive/connect'); window.location.assign(url); }
+  catch (error) { reportApiError(error); }
+}
+
+async function disconnectDrive() {
+  if (!window.confirm('Remover a conexão de consulta ao Google Drive? Nenhum item será alterado.')) return;
+  try { await apiRequest('/drive/connection', { method: 'DELETE' }); await loadDriveStatus(); showToast('Google Drive desconectado.'); }
+  catch (error) { reportApiError(error); }
 }
 
 async function saveExpiry(id) {
@@ -910,6 +1011,14 @@ function resetDemo() {
   data = initialState(); employeeFilters = { search: '', companyId: '', status: '', documentState: '' };
   companyFilters = { search: '', status: '' }; showCompanyForm = false; showEmployeeForm = false; showDocumentForm = false;
   persist(); drawer = null; drawerReturn = null; record = null; openDocumentFolders = new Set(); page = 'home'; render(); showToast('Exemplos restaurados.');
+}
+
+if (window.location.hash === '#drive-connected' || window.location.hash === '#drive-error') {
+  const connected = window.location.hash === '#drive-connected';
+  history.replaceState(null, '', window.location.pathname + window.location.search);
+  drawer = { type: 'drive-info', folderId: 'root', folderName: 'Meu Drive', parentFolderId: '' };
+  renderDrawer(); loadDriveStatus();
+  showToast(connected ? 'Google Drive conectado com sucesso.' : 'Não foi possível conectar o Google Drive.');
 }
 
 render();

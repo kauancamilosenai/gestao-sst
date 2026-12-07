@@ -5,6 +5,7 @@ import { assertDatabaseConfigured, pool, withTransaction } from './db.js';
 import { addYears, isISODate } from './dates.js';
 import { bootstrapAdmin, registerAuthRoutes } from './auth.js';
 import { initializeSchema } from './init-db.js';
+import { registerGoogleDriveRoutes } from './google-drive.js';
 
 export const app = express();
 if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
@@ -43,6 +44,7 @@ app.get('/api/health', asyncRoute(async (_req, res) => {
 }));
 
 registerAuthRoutes(app, asyncRoute, bad);
+registerGoogleDriveRoutes(app, asyncRoute);
 
 app.get('/api/contractors', asyncRoute(async (req, res) => {
   const result = await pool.query(`SELECT c.*, count(e.id)::int AS employee_count
@@ -200,7 +202,7 @@ app.get('/api/employees/:id/documents', asyncRoute(async (req, res) => {
 }));
 
 app.post('/api/employees/:id/documents', requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
-  const { documentType, issueDate, expiresOn, driveFileName = null, driveUrl = null, isTraining = false } = req.body;
+  const { documentType, issueDate, expiresOn, isTraining = false } = req.body;
   if (!documentType?.trim() || !isISODate(issueDate)) throw bad('Informe tipo de documento e data de emissão válida.');
   if (expiresOn && !isISODate(expiresOn)) throw bad('Data de validade inválida (use AAAA-MM-DD).');
   const manualExpiry = Boolean(expiresOn);
@@ -209,8 +211,8 @@ app.post('/api/employees/:id/documents', requireRole('admin', 'manager'), asyncR
   const row = await withTransaction(async (client) => {
     const { rows: [person] } = await client.query('SELECT id FROM employees WHERE id=$1', [req.params.id]);
     if (!person) return null;
-    const { rows: [doc] } = await client.query(`INSERT INTO documents(employee_id,document_type,issue_date,expires_on,manual_expiry,drive_file_name,drive_url,is_training,created_by_user_id,created_by_name)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`, [person.id, documentType.trim(), issueDate, expiry, manualExpiry, driveFileName, driveUrl, Boolean(isTraining), req.user.id, req.user.full_name]);
+    const { rows: [doc] } = await client.query(`INSERT INTO documents(employee_id,document_type,issue_date,expires_on,manual_expiry,is_training,created_by_user_id,created_by_name)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`, [person.id, documentType.trim(), issueDate, expiry, manualExpiry, Boolean(isTraining), req.user.id, req.user.full_name]);
     await audit(client, req.user, 'document', doc.id, 'created', { employeeId: person.id }); return doc;
   });
   if (!row) return res.sendStatus(404);

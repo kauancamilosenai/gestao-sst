@@ -1,0 +1,168 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { pool } from './db.js';
+
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const DRIVE_API = 'https://www.googleapis.com/drive/v3';
+const DRIVE_FIELDS = 'files(id,name,mimeType,modifiedTime,webViewLink,parents,size),nextPageToken';
+
+function config() {
+  const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret, GOOGLE_REDIRECT_URI: redirectUri, GOOGLE_TOKEN_ENCRYPTION_KEY: keyText } = process.env;
+  if (!clientId || !clientSecret || !redirectUri || !keyText) {
+    throw Object.assign(new Error('A integração de consulta do Google Drive ainda não está configurada.'), { status: 503, expose: true });
+  }
+  const key = Buffer.from(keyText, 'base64');
+  if (key.length !== 32 || key.toString('base64').replace(/=+$/, '') !== keyText.replace(/=+$/, '')) {
+    throw Object.assign(new Error('GOOGLE_TOKEN_ENCRYPTION_KEY deve conter 32 bytes codificados em Base64.'), { status: 503, expose: true });
+  }
+  return { clientId, clientSecret, redirectUri, key };
+}
+
+const hash = (value) => createHash('sha256').update(value).digest('hex');
+
+function encryptToken(value, key) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const ciphertext = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  return `${iv.toString('base64url')}.${cipher.getAuthTag().toString('base64url')}.${ciphertext.toString('base64url')}`;
+}
+
+function decryptToken(value, key) {
+  const [iv, tag, ciphertext] = value.split('.').map((part) => Buffer.from(part, 'base64url'));
+  const decipher = createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+}
+
+async function googleRequest(url, options = {}) {
+  const response = await fetch(url, options);
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(detail.error?.message || detail.error_description || 'A consulta ao Google Drive falhou.'), { status: response.status === 401 ? 503 : 502, expose: true });
+  }
+  return response;
+}
+
+async function getAccessToken() {
+  const { clientId, clientSecret, key } = config();
+  const { rows: [connection] } = await pool.query('SELECT refresh_token FROM google_drive_connection WHERE id=true');
+  if (!connection) throw Object.assign(new Error('Um administrador precisa conectar uma conta do Google Drive.'), { status: 503, expose: true });
+  const response = await googleRequest(TOKEN_URL, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: decryptToken(connection.refresh_token, key), grant_type: 'refresh_token' }),
+  });
+  return (await response.json()).access_token;
+}
+
+async function listDriveFiles(accessToken, query, pageToken) {
+  const url = new URL(`${DRIVE_API}/files`);
+  url.searchParams.set('q', query);
+  url.searchParams.set('fields', DRIVE_FIELDS);
+  url.searchParams.set('pageSize', '100');
+  url.searchParams.set('orderBy', 'folder,name');
+  if (pageToken) url.searchParams.set('pageToken', pageToken);
+  const response = await googleRequest(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  return response.json();
+}
+
+const escapeDriveQuery = (value) => String(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'");
+
+export function registerGoogleDriveRoutes(app, asyncRoute) {
+  // OAuth callback is intentionally handled before the app's session middleware:
+  // Google returns here without our application cookie. A one-use state binds it
+  // to the administrator who initiated the connection.
+  app.get('/api/drive/callback', asyncRoute(async (req, res) => {
+    if (req.query.error) return res.redirect('/#drive-error');
+    const state = String(req.query.state || '');
+    if (!state || !req.query.code) return res.status(400).send('Parâmetros OAuth inválidos.');
+    const { rows: [oauthState] } = await pool.query(
+      'DELETE FROM google_drive_oauth_states WHERE state_hash=$1 AND expires_at>now() AND scope=$2 RETURNING user_id', [hash(state), DRIVE_SCOPE],
+    );
+    if (!oauthState) return res.status(403).send('Solicitação OAuth expirada ou inválida.');
+    const { rows: [user] } = await pool.query('SELECT id,role,active FROM app_users WHERE id=$1', [oauthState.user_id]);
+    if (!user?.active || user.role !== 'admin') return res.status(403).send('É necessário um administrador ativo para conectar o Drive.');
+    const { clientId, clientSecret, redirectUri, key } = config();
+    let tokenResponse;
+    try {
+      tokenResponse = await googleRequest(TOKEN_URL, {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ code: String(req.query.code), client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code' }),
+      });
+    } catch { return res.redirect('/#drive-error'); }
+    const tokens = await tokenResponse.json();
+    if (!tokens.refresh_token || !String(tokens.scope || '').split(/\s+/).includes(DRIVE_SCOPE)) return res.redirect('/#drive-error');
+    const refreshToken = encryptToken(tokens.refresh_token, key);
+    await pool.query(`INSERT INTO google_drive_connection(id,refresh_token,account_email,connected_by_user_id)
+      VALUES(true,$1,NULL,$2) ON CONFLICT(id) DO UPDATE SET refresh_token=EXCLUDED.refresh_token,
+      account_email=NULL,connected_by_user_id=EXCLUDED.connected_by_user_id,connected_at=now()`, [refreshToken, user.id]);
+    await pool.query(`INSERT INTO audit_log(entity_type,entity_id,action,details,actor_user_id,actor_name)
+      SELECT 'integration',$1,'google_drive_readonly_connected','{}'::jsonb,$1,full_name FROM app_users WHERE id=$1`, [user.id]);
+    res.redirect('/#drive-connected');
+  }));
+
+  app.get('/api/drive/status', asyncRoute(async (_req, res) => {
+    const { rows: [connection] } = await pool.query('SELECT connected_at FROM google_drive_connection WHERE id=true');
+    const configured = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI && process.env.GOOGLE_TOKEN_ENCRYPTION_KEY);
+    res.json({ configured, connected: Boolean(connection), connectedAt: connection?.connected_at || null });
+  }));
+
+  app.get('/api/drive/connect', asyncRoute(async (req, res) => {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Somente Administradores podem conectar o Google Drive.' });
+    const { clientId, redirectUri } = config();
+    const state = randomBytes(32).toString('base64url');
+    await pool.query('DELETE FROM google_drive_oauth_states WHERE expires_at<=now()');
+    await pool.query('INSERT INTO google_drive_oauth_states(state_hash,user_id,scope,expires_at) VALUES($1,$2,$3,now()+interval \'10 minutes\')', [hash(state), req.user.id, DRIVE_SCOPE]);
+    const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    for (const [key, value] of Object.entries({
+      client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: DRIVE_SCOPE,
+      access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state,
+    })) url.searchParams.set(key, value);
+    res.json({ url: url.toString() });
+  }));
+
+  app.delete('/api/drive/connection', asyncRoute(async (req, res) => {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Somente Administradores podem desconectar o Google Drive.' });
+    const { rows: [connection] } = await pool.query('SELECT refresh_token FROM google_drive_connection WHERE id=true');
+    await pool.query('DELETE FROM google_drive_connection WHERE id=true');
+    if (connection) {
+      try {
+        const { key } = config();
+        await fetch('https://oauth2.googleapis.com/revoke', {
+          method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ token: decryptToken(connection.refresh_token, key) }),
+        });
+      } catch { /* The local connection is removed even if revocation is unavailable. */ }
+    }
+    res.sendStatus(204);
+  }));
+
+  app.get('/api/drive/files', asyncRoute(async (req, res) => {
+    const accessToken = await getAccessToken();
+    const folderId = String(req.query.folderId || 'root');
+    if (folderId.length > 300 || /[\r\n]/.test(folderId)) throw Object.assign(new Error('Pasta inválida.'), { status: 400, expose: true });
+    const q = `'${escapeDriveQuery(folderId)}' in parents and trashed=false`;
+    const result = await listDriveFiles(accessToken, q, req.query.pageToken ? String(req.query.pageToken) : undefined);
+    res.set('Cache-Control', 'no-store');
+    res.json(result);
+  }));
+
+  app.get('/api/drive/files/:id', asyncRoute(async (req, res) => {
+    const accessToken = await getAccessToken();
+    const fileId = encodeURIComponent(req.params.id);
+    const response = await googleRequest(`${DRIVE_API}/files/${fileId}?fields=${encodeURIComponent('id,name,mimeType,modifiedTime,webViewLink,parents,size,description')}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json(await response.json());
+  }));
+
+  app.get('/api/drive/search', asyncRoute(async (req, res) => {
+    const term = String(req.query.q || '').trim();
+    if (term.length < 2 || term.length > 120) return res.json({ files: [] });
+    const accessToken = await getAccessToken();
+    const q = `name contains '${escapeDriveQuery(term)}' and trashed=false`;
+    const result = await listDriveFiles(accessToken, q, req.query.pageToken ? String(req.query.pageToken) : undefined);
+    res.set('Cache-Control', 'no-store');
+    res.json(result);
+  }));
+}

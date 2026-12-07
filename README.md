@@ -83,7 +83,19 @@ Datas da API usam `AAAA-MM-DD`. Ao criar documento, omitir `expiresOn` calcula d
 ## Próximas melhorias
 
 - Gestão/desativação de contas e recuperação de senha.
-- Integração OAuth com Google Drive para armazenar documentos; hoje a API guarda metadados e links.
 - Automatização dos e-mails de vencimento.
 - Migração manual e deliberada dos registros locais, caso seja autorizada no futuro.
+
+## Google Drive somente leitura
+
+O Gestão SST pode consultar os itens do Google Drive, abrir pastas e visualizar arquivos que a conta conectada já consegue acessar. A integração usa somente a permissão OAuth `drive.readonly`: não cria, envia, renomeia, move nem exclui arquivos ou pastas no Drive. Os registros de documentos criados pelo formulário pertencem somente ao banco do Gestão SST.
+
+Para configurar a conexão:
+
+1. No Google Cloud, habilite a **Google Drive API**, configure a tela de consentimento OAuth e crie um cliente OAuth do tipo **Aplicativo da Web** com acesso autorizado para `http://localhost:3000/api/drive/callback` e para o endereço de produção terminado em `/api/drive/callback`.
+2. Configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e `GOOGLE_REDIRECT_URI` em `server/.env` local e nas variáveis protegidas do Vercel.
+3. Gere `GOOGLE_TOKEN_ENCRYPTION_KEY` com `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`, diferente em cada ambiente, e guarde-a com segurança. Ela criptografa o refresh token OAuth que fica no PostgreSQL.
+4. Entre no sistema como Administrador, clique em **Conectar Drive** e autorize a conta. Em seguida, use a busca e navegação de pastas para consultar itens e abrir arquivos com as permissões dessa conta.
+
+O estado OAuth é de uso único e expira em dez minutos. O refresh token é armazenado criptografado com AES-256-GCM; tokens Google não são enviados ao navegador. A integração atual lista itens e abre os links fornecidos pelo Drive; os links continuam sujeitos às permissões da conta conectada. Não há cópia de arquivos do Drive para o banco do Gestão SST.
 

@@ -92,7 +92,7 @@ export function registerAuthRoutes(app, asyncRoute, bad) {
   }));
 
   app.use('/api', checkSameOrigin, asyncRoute(async (req, res, next) => {
-    if (req.path === '/health' || req.path === '/auth/login' || req.path === '/auth/logout') return next();
+    if (req.path === '/health' || req.path === '/auth/login' || req.path === '/auth/logout' || req.path === '/drive/callback') return next();
     const token = readCookie(req);
     if (!token) return res.status(401).json({ error: 'Faça login para continuar.' });
     const { rows: [user] } = await pool.query(`SELECT u.id,u.email,u.full_name,u.role FROM app_sessions s
