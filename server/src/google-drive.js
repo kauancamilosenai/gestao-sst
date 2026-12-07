@@ -90,8 +90,15 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       });
     } catch { return res.redirect('/#drive-error'); }
     const tokens = await tokenResponse.json();
-    if (!tokens.refresh_token || !String(tokens.scope || '').split(/\s+/).includes(DRIVE_SCOPE)) return res.redirect('/#drive-error');
-    const refreshToken = encryptToken(tokens.refresh_token, key);
+    const grantedScopes = String(tokens.scope || '').split(/\s+/);
+    if (!grantedScopes.includes(DRIVE_SCOPE)) return res.redirect('/#drive-error');
+    let refreshToken = tokens.refresh_token;
+    if (!refreshToken) {
+      const { rows: [existing] } = await pool.query('SELECT refresh_token FROM google_drive_connection WHERE id=true');
+      if (!existing) return res.redirect('/#drive-error');
+      refreshToken = decryptToken(existing.refresh_token, key);
+    }
+    refreshToken = encryptToken(refreshToken, key);
     await pool.query(`INSERT INTO google_drive_connection(id,refresh_token,account_email,connected_by_user_id)
       VALUES(true,$1,NULL,$2) ON CONFLICT(id) DO UPDATE SET refresh_token=EXCLUDED.refresh_token,
       account_email=NULL,connected_by_user_id=EXCLUDED.connected_by_user_id,connected_at=now()`, [refreshToken, user.id]);
