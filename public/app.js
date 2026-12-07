@@ -598,7 +598,7 @@ function renderEmailPreview() {
 function renderDriveInfo() {
   const folderId = drawer?.folderId || 'root';
   const folderName = drawer?.folderName || 'Meu Drive';
-  return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box drive-browser" role="dialog" aria-label="Google Drive somente leitura"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">SOMENTE LEITURA</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Google Drive</h2><p>Consulte e visualize itens da conta conectada. O sistema não altera o Drive.</p></div><div class="drawer-body"><div id="drive-status" class="settings-group"><h3>Conferindo conexão…</h3></div>${isAdmin ? '<div class="action-stack"><button class="button button-primary" data-action="connect-drive">Conectar conta para consulta</button><button class="button button-light" data-action="disconnect-drive" hidden>Desconectar</button></div>' : ''}<form class="drive-search" data-form="drive-search"><input name="query" type="search" minlength="2" maxlength="120" placeholder="Buscar arquivos no Drive" aria-label="Buscar arquivos no Drive"><button class="button button-light">Buscar</button></form><div class="drive-browser-toolbar"><button class="button button-light" data-action="drive-root">Meu Drive</button><strong>${escapeHtml(folderName)}</strong><button class="button button-light" data-action="drive-back" hidden>← Voltar</button></div><div id="drive-files" class="drive-files" data-folder-id="${escapeHtml(folderId)}"><p class="settings-note">Carregando itens do Drive…</p></div><button class="button button-light" data-action="close-overlay">Fechar</button></div></div></section>`;
+  return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box drive-browser" role="dialog" aria-label="Google Drive somente leitura"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">SOMENTE LEITURA</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Google Drive</h2><p>Consulte e visualize itens da conta conectada. O sistema não altera o Drive.</p></div><div class="drawer-body"><div id="drive-status" class="settings-group"><h3>Conferindo conexão…</h3></div>${isAdmin ? '<div class="action-stack"><button class="button button-primary" data-action="connect-drive">Conectar conta para consulta</button><button class="button button-light" data-action="disconnect-drive" hidden>Desconectar</button></div>' : ''}<form class="drive-search" data-form="drive-search"><input name="query" type="search" minlength="2" maxlength="120" placeholder="Buscar arquivos no Drive" aria-label="Buscar arquivos no Drive"><button class="button button-light">Buscar</button></form><div class="drive-browser-toolbar"><button class="button button-light" data-action="drive-root">Meu Drive</button><button class="button button-light" data-action="drive-shared">Compartilhados comigo</button><strong>${escapeHtml(folderName)}</strong><button class="button button-light" data-action="drive-back" hidden>← Voltar</button></div><div id="drive-files" class="drive-files" data-folder-id="${escapeHtml(folderId)}"><p class="settings-note">Carregando itens do Drive…</p></div><button class="button button-light" data-action="close-overlay">Fechar</button></div></div></section>`;
 }
 
 function openCompanyPage(id) {
@@ -666,13 +666,14 @@ document.addEventListener('click', (event) => {
   else if (action === 'refresh-settings') { settingsDataLoaded = false; loadSettingsData(true); }
   else if (action === 'logout-other-sessions') endOtherSessions();
   else if (action === 'email-preview') { drawer = { type: 'email-preview' }; renderDrawer(); }
-  else if (action === 'drive-info') { drawer = { type: 'drive-info', folderId: 'root', folderName: 'Meu Drive', parentFolderId: '' }; renderDrawer(); loadDriveStatus(); }
-  else if (action === 'drive-open-folder') loadDriveFolder(id, value);
-  else if (action === 'drive-root') loadDriveFolder('root');
+  else if (action === 'drive-info') { drawer = { type: 'drive-info', folderId: 'root', folderName: 'Meu Drive', parentFolderId: '', sharedWithMe: false, folderTrail: [] }; renderDrawer(); loadDriveStatus(); }
+  else if (action === 'drive-open-folder') loadDriveFolder(id, value, false);
+  else if (action === 'drive-root') loadDriveFolder('root', 'Meu Drive', false);
+  else if (action === 'drive-shared') { if (drawer) drawer.folderTrail = []; loadDriveFolder('root', 'Compartilhados comigo', true); }
   else if (action === 'drive-back') {
     const previous = drawer?.folderTrail?.pop();
-    if (previous) loadDriveFolder(previous.id, previous.name);
-    else loadDriveFolder('root');
+    if (previous) loadDriveFolder(previous.id, previous.name, previous.sharedWithMe, true);
+    else loadDriveFolder('root', drawer?.sharedWithMe ? 'Compartilhados comigo' : 'Meu Drive', drawer?.sharedWithMe || false);
   }
   else if (action === 'reload-data') loadRemoteData().then(() => showToast('Dados atualizados do PostgreSQL.')).catch(reportApiError);
   else if (action === 'reset-demo') resetDemo();
@@ -813,7 +814,7 @@ async function loadDriveStatus() {
       : `<h3>Drive ${status.configured ? 'desconectado' : 'aguardando configuração'}</h3><small>${status.configured ? 'Um administrador precisa conectar a conta Google da empresa.' : 'Configure OAuth do Google no ambiente da API para habilitar a conexão.'}</small>`;
     document.querySelector('[data-action="connect-drive"]')?.toggleAttribute('hidden', !status.configured);
     document.querySelector('[data-action="disconnect-drive"]')?.toggleAttribute('hidden', !status.connected);
-    if (status.connected) loadDriveFolder(document.querySelector('#drive-files')?.dataset.folderId || drawer?.folderId || 'root');
+    if (status.connected) loadDriveFolder(drawer?.folderId || 'root', drawer?.folderName || 'Meu Drive', drawer?.sharedWithMe || false);
     else {
       const files = document.querySelector('#drive-files');
       if (files) files.innerHTML = '<p class="settings-note">Conecte uma conta para consultar os arquivos.</p>';
@@ -823,21 +824,21 @@ async function loadDriveStatus() {
 
 safeLoadDriveStatus();
 
-async function loadDriveFolder(folderId = 'root', folderName = 'Meu Drive') {
+async function loadDriveFolder(folderId = 'root', folderName = 'Meu Drive', sharedWithMe = false, fromHistory = false) {
   const target = document.querySelector('#drive-files');
   if (!target) return;
   const currentFolderId = drawer?.folderId || 'root';
-  const navigatingBack = drawer?.type === 'drive-info' && drawer.folderTrail?.at(-1)?.id === folderId;
-  if (drawer?.type === 'drive-info' && currentFolderId !== folderId && !navigatingBack) {
+  if (drawer?.type === 'drive-info' && currentFolderId !== folderId && !fromHistory) {
     drawer.folderTrail ||= [];
     if (folderId === 'root') drawer.folderTrail.length = 0;
     else if (drawer.folderTrail.at(-1)?.id !== folderId && currentFolderId !== (drawer.folderTrail.at(-1)?.id || 'root')) {
-      drawer.folderTrail.push({ id: currentFolderId, name: drawer.folderName || 'Meu Drive' });
+      drawer.folderTrail.push({ id: currentFolderId, name: drawer.folderName || 'Meu Drive', sharedWithMe: drawer.sharedWithMe || false });
     }
   }
   target.innerHTML = '<p class="settings-note">Carregando itens do Drive…</p>';
   try {
-    const result = await apiRequest(`/drive/files?folderId=${encodeURIComponent(folderId)}`);
+    const sharedParam = sharedWithMe && folderId === 'root' ? '&sharedWithMe=true' : '';
+    const result = await apiRequest(`/drive/files?folderId=${encodeURIComponent(folderId)}${sharedParam}`);
     target.innerHTML = result.files?.length ? result.files.map((file) => {
       const isFolder = file.mimeType === 'application/vnd.google-apps.folder';
       const modified = file.modifiedTime ? new Date(file.modifiedTime).toLocaleDateString('pt-BR') : '';
@@ -852,8 +853,7 @@ async function loadDriveFolder(folderId = 'root', folderName = 'Meu Drive') {
       back.toggleAttribute('hidden', !(drawer?.folderTrail?.length));
     }
     if (drawer?.type === 'drive-info') {
-      if (navigatingBack) drawer.folderTrail.pop();
-      Object.assign(drawer, { folderId, folderName });
+      Object.assign(drawer, { folderId, folderName, sharedWithMe });
     }
   } catch (error) { target.innerHTML = `<p class="settings-note">${escapeHtml(error.message)}</p>`; }
 }

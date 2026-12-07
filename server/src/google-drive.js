@@ -147,7 +147,10 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const accessToken = await getAccessToken();
     const folderId = String(req.query.folderId || 'root');
     if (folderId.length > 300 || /[\r\n]/.test(folderId)) throw Object.assign(new Error('Pasta inválida.'), { status: 400, expose: true });
-    const q = `'${escapeDriveQuery(folderId)}' in parents and trashed=false`;
+    const sharedWithMe = req.query.sharedWithMe === 'true' && folderId === 'root';
+    const q = sharedWithMe
+      ? 'sharedWithMe = true and trashed = false'
+      : `'${escapeDriveQuery(folderId)}' in parents and trashed=false`;
     const result = await listDriveFiles(accessToken, q, req.query.pageToken ? String(req.query.pageToken) : undefined);
     res.set('Cache-Control', 'no-store');
     res.json(result);
