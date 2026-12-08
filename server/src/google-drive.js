@@ -97,6 +97,55 @@ async function listChildFolders(accessToken, parentId) {
   return files.filter((file) => file.mimeType === DRIVE_FOLDER_MIME);
 }
 
+function driveFileIssueDate(name = '') {
+  const match = String(name).match(/(?:^|[^\d])(\d{4})[.\/_\-\s](\d{1,2})[.\/_\-\s](\d{1,2})(?!\d)|(?:^|[^\d])(\d{1,2})[.\/_\-\s](\d{1,2})[.\/_\-\s](\d{2,4})(?!\d)/);
+  if (!match) return null;
+  let year; let month; let day;
+  if (match[1]) [, year, month, day] = match;
+  else { [, , , , day, month, year] = match; if (year.length === 2) year = `20${year}`; }
+  const issueDate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const parsed = new Date(`${issueDate}T12:00:00Z`);
+  return Number.isNaN(parsed.getTime()) || parsed.getUTCFullYear() !== Number(year)
+    || parsed.getUTCMonth() + 1 !== Number(month) || parsed.getUTCDate() !== Number(day) ? null : issueDate;
+}
+
+function addTwoYears(isoDate) {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(year + 2, month, 0)).getUTCDate();
+  return `${year + 2}-${String(month).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+}
+
+async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today) {
+  const employees = (await listChildFolders(accessToken, employeeRootFolderId)).map((folder) => ({
+    id: folder.id, name: folder.name, files: 0, valid: 0, invalid: 0, noDate: 0, complete: true,
+  }));
+  const summaries = new Map(employees.map((employee) => [employee.id, employee]));
+  let pending = employees.map((employee) => ({ folderId: employee.id, employeeId: employee.id, depth: 0 }));
+  let visited = 0;
+  while (pending.length) {
+    const batch = pending.splice(0, 20);
+    const results = await Promise.all(batch.map(async (folder) => ({ folder, entries: await listAllDriveFiles(accessToken, `'${escapeDriveQuery(folder.folderId)}' in parents and trashed = false`) })));
+    for (const { folder, entries } of results) {
+      visited += 1;
+      const summary = summaries.get(folder.employeeId);
+      if (!summary) continue;
+      for (const entry of entries) {
+        if (entry.mimeType === DRIVE_FOLDER_MIME) {
+          if (folder.depth >= 19 || visited + pending.length >= 2000) summary.complete = false;
+          else pending.push({ folderId: entry.id, employeeId: folder.employeeId, depth: folder.depth + 1 });
+          continue;
+        }
+        summary.files += 1;
+        const issueDate = driveFileIssueDate(entry.name);
+        if (!issueDate) summary.noDate += 1;
+        else if (addTwoYears(issueDate) < today) summary.invalid += 1;
+        else summary.valid += 1;
+      }
+    }
+  }
+  return employees;
+}
+
 async function getDriveFile(accessToken, fileId) {
   const response = await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent('id,name,mimeType,parents')}&supportsAllDrives=true`, {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -226,6 +275,21 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const result = await listDriveFiles(accessToken, q, req.query.pageToken ? String(req.query.pageToken) : undefined);
     res.set('Cache-Control', 'no-store');
     res.json(result);
+  }));
+
+  app.get('/api/drive/employee-folder-statuses', asyncRoute(async (req, res) => {
+    const accessToken = await getAccessToken();
+    const folderId = String(req.query.folderId || '');
+    const allowedRootId = String(req.query.allowedRootId || '');
+    const today = String(req.query.today || '');
+    if (!folderId || folderId.length > 300 || /[\r\n]/.test(folderId)) throw Object.assign(new Error('Pasta de funcionários inválida.'), { status: 400, expose: true });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(today) || Number.isNaN(new Date(`${today}T12:00:00Z`).getTime())) {
+      throw Object.assign(new Error('Data de referência inválida.'), { status: 400, expose: true });
+    }
+    await assertFolderReadableForUser(req.user, accessToken, folderId, allowedRootId);
+    const employees = await summarizeEmployeeFolders(accessToken, folderId, today);
+    res.set('Cache-Control', 'no-store');
+    res.json({ employees });
   }));
 
   app.get('/api/drive/contractors', asyncRoute(async (_req, res) => {
