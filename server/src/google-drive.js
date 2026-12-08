@@ -98,7 +98,7 @@ async function listChildFolders(accessToken, parentId) {
 }
 
 async function getDriveFile(accessToken, fileId) {
-  const response = await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent('id,name,mimeType,parents')}`, {
+  const response = await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent('id,name,mimeType,parents')}&supportsAllDrives=true`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   return response.json();
@@ -232,8 +232,11 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     res.json({ contractorRoot: parent, archive, active, archived });
   }));
 
-  app.get('/api/drive/contractor-folders/:contractorFolderId', asyncRoute(async (req, res) => {
-    const contractorFolderId = String(req.params.contractorFolderId || '');
+  app.get('/api/drive/contractor-folders', asyncRoute(async (req, res) => {
+    const contractorFolderId = String(req.query.companyFolderId || '');
+    if (!contractorFolderId || contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId)) {
+      throw Object.assign(new Error('Empreiteira do Drive inválida.'), { status: 400, expose: true });
+    }
     const { rows: [assignment] } = await pool.query(
       `SELECT active_folder_id AS "activeFolderId", active_folder_name AS "activeFolderName",
         inactive_folder_id AS "inactiveFolderId", inactive_folder_name AS "inactiveFolderName"
@@ -243,11 +246,11 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     res.json(assignment || { activeFolderId: null, activeFolderName: null, inactiveFolderId: null, inactiveFolderName: null });
   }));
 
-  app.put('/api/drive/contractor-folders/:contractorFolderId', asyncRoute(async (req, res) => {
+  app.put('/api/drive/contractor-folders', asyncRoute(async (req, res) => {
     if (!['admin', 'manager'].includes(req.user?.role)) {
       return res.status(403).json({ error: 'Seu nível de acesso não permite configurar essas pastas.' });
     }
-    const contractorFolderId = String(req.params.contractorFolderId || '');
+    const contractorFolderId = String(req.body?.companyFolderId || '');
     if (!contractorFolderId || contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId)) {
       throw Object.assign(new Error('Empreiteira do Drive inválida.'), { status: 400, expose: true });
     }

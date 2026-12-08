@@ -689,7 +689,7 @@ function openDriveCompanyFolder(folderId, folderName, parentFolderId, archived =
 
 async function loadDriveEmployeeFolderAssignments(contractorFolderId = driveCompanyView.companyFolderId) {
   try {
-    const assignments = await apiRequest(`/drive/contractor-folders/${encodeURIComponent(contractorFolderId)}`);
+    const assignments = await apiRequest(`/drive/contractor-folders?companyFolderId=${encodeURIComponent(contractorFolderId)}`);
     if (driveCompanyView.companyFolderId !== contractorFolderId) return;
     driveCompanyView.assignments = assignments;
   } catch (error) {
@@ -703,8 +703,8 @@ async function loadDriveEmployeeFolderAssignments(contractorFolderId = driveComp
 
 async function saveDriveEmployeeFolderAssignment(type, folderId = driveCompanyView.folderId) {
   try {
-    driveCompanyView.assignments = await apiRequest(`/drive/contractor-folders/${encodeURIComponent(driveCompanyView.companyFolderId)}`, {
-      method: 'PUT', body: { type, folderId: folderId || null },
+    driveCompanyView.assignments = await apiRequest('/drive/contractor-folders', {
+      method: 'PUT', body: { companyFolderId: driveCompanyView.companyFolderId, type, folderId: folderId || null },
     });
     render();
     showToast(type === 'active' ? 'Pasta de funcionários ativos salva.' : 'Pasta de funcionários desligados salva.');
