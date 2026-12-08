@@ -126,9 +126,10 @@ async function assertFolderReadableForUser(user, accessToken, folderId, allowedR
   if (!allowedRootId || allowedRootId.length > 300 || /[\r\n]/.test(allowedRootId)) {
     throw Object.assign(new Error('O administrador ainda não liberou esta pasta para consulta.'), { status: 403, expose: true });
   }
-  const { rowCount } = await pool.query(`SELECT 1 FROM google_drive_contractor_folders
-    WHERE active_folder_id=$1 OR inactive_folder_id=$1 LIMIT 1`, [allowedRootId]);
-  if (!rowCount) throw Object.assign(new Error('Esta pasta não foi liberada pelo administrador.'), { status: 403, expose: true });
+  const { rows } = await pool.query('SELECT active_folder_id,inactive_folder_id,work_folders FROM google_drive_contractor_folders');
+  const isAllowed = rows.some((row) => row.active_folder_id === allowedRootId || row.inactive_folder_id === allowedRootId
+    || (row.work_folders || []).some((work) => Number(work.index) <= Number(row.work_count) && work.folderId === allowedRootId));
+  if (!isAllowed) throw Object.assign(new Error('Esta pasta não foi liberada pelo administrador.'), { status: 403, expose: true });
   await assertDriveDescendant(accessToken, folderId, allowedRootId);
 }
 
@@ -254,13 +255,14 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     if (!contractorFolderId || contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId)) {
       throw Object.assign(new Error('Empreiteira do Drive inválida.'), { status: 400, expose: true });
     }
-    const { rows: [assignment] } = await pool.query(
+  const { rows: [assignment] } = await pool.query(
       `SELECT active_folder_id AS "activeFolderId", active_folder_name AS "activeFolderName",
-        inactive_folder_id AS "inactiveFolderId", inactive_folder_name AS "inactiveFolderName"
+        inactive_folder_id AS "inactiveFolderId", inactive_folder_name AS "inactiveFolderName",
+        work_count AS "workCount", work_folders AS "workFolders"
        FROM google_drive_contractor_folders WHERE contractor_folder_id=$1`, [contractorFolderId],
     );
     res.set('Cache-Control', 'no-store');
-    res.json(assignment || { activeFolderId: null, activeFolderName: null, inactiveFolderId: null, inactiveFolderName: null });
+    res.json(assignment || { activeFolderId: null, activeFolderName: null, inactiveFolderId: null, inactiveFolderName: null, workCount: 1, workFolders: [] });
   }));
 
   app.put('/api/drive/contractor-folders', asyncRoute(async (req, res) => {
@@ -272,6 +274,49 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       throw Object.assign(new Error('Empreiteira do Drive inválida.'), { status: 400, expose: true });
     }
     const { type, folderId } = req.body || {};
+    if (type === 'work-count') {
+      const workCount = Number(req.body.workCount);
+      if (!Number.isInteger(workCount) || workCount < 1 || workCount > 4) {
+        throw Object.assign(new Error('A quantidade de obras deve ser de 1 a 4.'), { status: 400, expose: true });
+      }
+      const { rows: [current] } = await pool.query('SELECT work_folders FROM google_drive_contractor_folders WHERE contractor_folder_id=$1', [contractorFolderId]);
+      const workFolders = current?.work_folders || [];
+      const { rows: [assignment] } = await pool.query(
+        `INSERT INTO google_drive_contractor_folders(contractor_folder_id,work_count,work_folders,updated_by_user_id,updated_at)
+         VALUES($1,$2,$3::jsonb,$4,now()) ON CONFLICT(contractor_folder_id) DO UPDATE SET
+         work_count=EXCLUDED.work_count,work_folders=EXCLUDED.work_folders,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+         RETURNING active_folder_id AS "activeFolderId",active_folder_name AS "activeFolderName",
+         inactive_folder_id AS "inactiveFolderId",inactive_folder_name AS "inactiveFolderName",
+         work_count AS "workCount",work_folders AS "workFolders"`,
+        [contractorFolderId, workCount, JSON.stringify(workFolders), req.user.id],
+      );
+      res.json(assignment);
+      return;
+    }
+    if (type === 'work') {
+      const workIndex = Number(req.body.workIndex);
+      if (!Number.isInteger(workIndex) || workIndex < 1 || workIndex > 4) {
+        throw Object.assign(new Error('Selecione uma obra entre 1 e 4.'), { status: 400, expose: true });
+      }
+      const { rows: [current] } = await pool.query('SELECT work_count,work_folders FROM google_drive_contractor_folders WHERE contractor_folder_id=$1', [contractorFolderId]);
+      const workCount = current?.work_count || 1;
+      if (workIndex > workCount) throw Object.assign(new Error('Aumente a quantidade de obras antes de configurar esta pasta.'), { status: 400, expose: true });
+      const folder = folderId ? await assertDriveDescendant(await getAccessToken(), String(folderId), contractorFolderId) : null;
+      const workFolders = (current?.work_folders || []).filter((work) => Number(work.index) !== workIndex);
+      if (folder) workFolders.push({ index: workIndex, folderId: folder.id, folderName: folder.name });
+      workFolders.sort((a, b) => Number(a.index) - Number(b.index));
+      const { rows: [assignment] } = await pool.query(
+        `INSERT INTO google_drive_contractor_folders(contractor_folder_id,work_count,work_folders,updated_by_user_id,updated_at)
+         VALUES($1,$2,$3::jsonb,$4,now()) ON CONFLICT(contractor_folder_id) DO UPDATE SET
+         work_folders=EXCLUDED.work_folders,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+         RETURNING active_folder_id AS "activeFolderId",active_folder_name AS "activeFolderName",
+         inactive_folder_id AS "inactiveFolderId",inactive_folder_name AS "inactiveFolderName",
+         work_count AS "workCount",work_folders AS "workFolders"`,
+        [contractorFolderId, workCount, JSON.stringify(workFolders), req.user.id],
+      );
+      res.json(assignment);
+      return;
+    }
     if (!['active', 'inactive'].includes(type)) {
       throw Object.assign(new Error('Escolha funcionários ativos ou desligados.'), { status: 400, expose: true });
     }
@@ -285,7 +330,8 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
        ${columns[0]}=EXCLUDED.${columns[0]},${columns[1]}=EXCLUDED.${columns[1]},
        updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
        RETURNING active_folder_id AS "activeFolderId",active_folder_name AS "activeFolderName",
-       inactive_folder_id AS "inactiveFolderId",inactive_folder_name AS "inactiveFolderName"`,
+       inactive_folder_id AS "inactiveFolderId",inactive_folder_name AS "inactiveFolderName",
+       work_count AS "workCount",work_folders AS "workFolders"`,
       [contractorFolderId, folder?.id || null, folder?.name || null, req.user.id],
     );
     res.json(assignment);

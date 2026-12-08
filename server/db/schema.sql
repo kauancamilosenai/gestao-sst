@@ -111,11 +111,15 @@ CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
   active_folder_name text,
   inactive_folder_id text,
   inactive_folder_name text,
+  work_count integer NOT NULL DEFAULT 1 CHECK (work_count BETWEEN 1 AND 4),
+  work_folders jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(work_folders) = 'array'),
   updated_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
   updated_at timestamptz NOT NULL DEFAULT now(),
   CHECK ((active_folder_id IS NULL) = (active_folder_name IS NULL)),
   CHECK ((inactive_folder_id IS NULL) = (inactive_folder_name IS NULL))
 );
+ALTER TABLE google_drive_contractor_folders ADD COLUMN IF NOT EXISTS work_count integer NOT NULL DEFAULT 1 CHECK (work_count BETWEEN 1 AND 4);
+ALTER TABLE google_drive_contractor_folders ADD COLUMN IF NOT EXISTS work_folders jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(work_folders) = 'array');
 
 CREATE TABLE IF NOT EXISTS google_drive_oauth_states (
   state_hash text PRIMARY KEY,
