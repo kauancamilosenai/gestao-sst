@@ -66,6 +66,19 @@ async function listDriveFiles(accessToken, query, pageToken) {
 }
 
 const escapeDriveQuery = (value) => String(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'");
+const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
+
+async function findDriveFolder(accessToken, name, parentId = null) {
+  const parentQuery = parentId
+    ? `'${escapeDriveQuery(parentId)}' in parents and `
+    : 'sharedWithMe = true and ';
+  const query = `${parentQuery}name = '${escapeDriveQuery(name)}' and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`;
+  const { files = [] } = await listDriveFiles(accessToken, query);
+  if (files.length > 1) {
+    throw Object.assign(new Error(`Há mais de uma pasta chamada “${name}” neste nível do Drive.`), { status: 409, expose: true });
+  }
+  return files[0] || null;
+}
 
 export function registerGoogleDriveRoutes(app, asyncRoute) {
   // OAuth callback is intentionally handled before the app's session middleware:
@@ -154,6 +167,35 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const result = await listDriveFiles(accessToken, q, req.query.pageToken ? String(req.query.pageToken) : undefined);
     res.set('Cache-Control', 'no-store');
     res.json(result);
+  }));
+
+  app.get('/api/drive/contractors', asyncRoute(async (_req, res) => {
+    const accessToken = await getAccessToken();
+    let parent = null;
+    for (const name of ['*ASSESSORIA EDS', '**EMPRESAS DE ASSESSORIA', 'EMPREITEIRA']) {
+      parent = await findDriveFolder(accessToken, name, parent?.id || null);
+      if (!parent) {
+        throw Object.assign(new Error(`Não encontrei a pasta “${name}” no caminho compartilhado do Drive.`), { status: 404, expose: true });
+      }
+    }
+
+    const { files: entries = [] } = await listDriveFiles(
+      accessToken,
+      `'${escapeDriveQuery(parent.id)}' in parents and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`,
+    );
+    const archive = entries.find((folder) => folder.name?.trim().toLocaleLowerCase('pt-BR') === '*encerradas - assessoria');
+    const active = entries.filter((folder) => folder.id !== archive?.id);
+    let archived = [];
+    if (archive) {
+      const result = await listDriveFiles(
+        accessToken,
+        `'${escapeDriveQuery(archive.id)}' in parents and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`,
+      );
+      archived = result.files || [];
+    }
+
+    res.set('Cache-Control', 'no-store');
+    res.json({ contractorRoot: parent, archive, active, archived });
   }));
 
   app.get('/api/drive/files/:id', asyncRoute(async (req, res) => {

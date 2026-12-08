@@ -101,6 +101,8 @@ let settingsDataLoading = false;
 let settingsDataLoaded = false;
 let remoteDataLoaded = false;
 let remoteDataLoadError = '';
+let driveContractorFolders = { active: [], archived: [], contractorRoot: null, archive: null };
+let driveContractorFoldersError = '';
 
 function loadSystemPreferences() {
   try {
@@ -151,6 +153,33 @@ function setMobileNav(open) {
 const companyById = (id) => data.companies.find((company) => company.id === id);
 const employeeById = (id) => data.employees.find((employee) => employee.id === id);
 const companyName = (id) => companyById(id)?.name || 'Sem empreiteira';
+const companyNameKey = (name) => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').replace(/\s+/g, ' ').trim();
+function linkDriveFoldersToCompanies() {
+  const candidates = [
+    ...(driveContractorFolders.active || []).map((folder) => ({ ...folder, driveArchive: false, driveParentFolderId: driveContractorFolders.contractorRoot?.id || '' })),
+    ...(driveContractorFolders.archived || []).map((folder) => ({ ...folder, driveArchive: true, driveParentFolderId: driveContractorFolders.archive?.id || '' })),
+  ];
+  for (const company of data.companies) {
+    const key = companyNameKey(company.name);
+    const preferredArchive = company.status === 'inactive';
+    const folder = candidates.find((item) => companyNameKey(item.name) === key && item.driveArchive === preferredArchive)
+      || candidates.find((item) => companyNameKey(item.name) === key);
+    Object.assign(company, {
+      driveFolderId: folder?.id || '', driveFolderName: folder?.name || '',
+      driveParentFolderId: folder?.driveParentFolderId || '', driveArchive: folder?.driveArchive || false,
+    });
+  }
+}
+function companiesForTable() {
+  const matchedNames = new Set(data.companies.map((company) => companyNameKey(company.name)));
+  const driveOnly = (driveContractorFolders.active || []).filter((folder) => !matchedNames.has(companyNameKey(folder.name))).map((folder) => ({
+    id: `drive:${folder.id}`, name: folder.name, cnpj: '', status: 'active', createdByName: '',
+    driveFolderId: folder.id, driveFolderName: folder.name,
+    driveParentFolderId: driveContractorFolders.contractorRoot?.id || '', driveArchive: false, driveOnly: true,
+  }));
+  return [...data.companies, ...driveOnly];
+}
+const companyListStatus = (company) => company.driveFolderId ? (company.driveArchive ? 'inactive' : 'active') : company.status;
 const initials = (name = '') => name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] || '').join('').toUpperCase();
 const formatDate = (iso) => {
   if (!iso) return '—';
@@ -231,6 +260,13 @@ async function loadRemoteData() {
       manual: item.manual_expiry, isTraining: item.is_training, createdByName: item.created_by_name || '',
       fileName: 'Criado no Gestão SST',
     }));
+    driveContractorFolders = { active: [], archived: [], contractorRoot: null, archive: null };
+    driveContractorFoldersError = '';
+    try {
+      const driveStatus = await apiRequest('/drive/status');
+      if (driveStatus.connected) driveContractorFolders = await apiRequest('/drive/contractors');
+    } catch (error) { driveContractorFoldersError = error.message || 'Não foi possível consultar as pastas de empreiteiras no Drive.'; }
+    linkDriveFoldersToCompanies();
     remoteDataLoaded = true;
     remoteDataLoadError = '';
     updateDataBanner('connected');
@@ -274,7 +310,7 @@ function showToast(message) {
 function render() {
   const activeSection = page === 'company-detail' ? 'companies' : page === 'employee-detail' ? 'employees' : page;
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.page === activeSection));
-  document.querySelector('#nav-company-count').textContent = remoteDataLoaded ? data.companies.filter((company) => company.status === 'active').length : '…';
+  document.querySelector('#nav-company-count').textContent = remoteDataLoaded ? companiesForTable().filter((company) => companyListStatus(company) === 'active').length : '…';
   document.querySelector('#nav-employee-count').textContent = remoteDataLoaded ? data.employees.filter((employee) => employee.status === 'active').length : '…';
   if (!remoteDataLoaded) {
     main.innerHTML = `<section class="surface data-load-state"><strong>${remoteDataLoadError ? 'Não foi possível carregar os registros' : 'Carregando os dados do PostgreSQL…'}</strong><p>${escapeHtml(remoteDataLoadError || 'Aguarde enquanto consultamos empreiteiras, colaboradores e documentos.')}</p>${remoteDataLoadError ? '<button class="button button-light" type="button" data-action="reload-data">Tentar novamente</button>' : ''}</section>`;
@@ -405,17 +441,24 @@ function renderAttention(document) {
 }
 
 function renderCompanies() {
-  const filtered = data.companies.filter((company) => (!companyFilters.status || company.status === companyFilters.status)
+  const filtered = companiesForTable().filter((company) => (!companyFilters.status || companyListStatus(company) === companyFilters.status)
     && company.name.toLocaleLowerCase('pt-BR').includes(companyFilters.search.toLocaleLowerCase('pt-BR')))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   return `
-    <div class="page-lead"><div><p>Clique na linha para abrir a página completa ou use a prévia rápida para consultar sem sair da lista.</p></div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-company-form">＋ Nova empreiteira</button>' : ''}</div>
+    <div class="page-lead"><div><p>Cadastros internos e pastas ativas do Drive aparecem juntos. Clique em “Ver pasta” para consultar os arquivos da empreiteira.</p>${driveContractorFoldersError ? `<small class="settings-note">Não foi possível carregar as pastas do caminho informado no Drive: ${escapeHtml(driveContractorFoldersError)}</small>` : ''}</div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-company-form">＋ Nova empreiteira</button>' : ''}</div>
     ${showCompanyForm && canManageRecords ? `<form class="inline-form surface" data-form="company"><label class="field">Nome da empreiteira<input name="name" required placeholder="Razão social ou nome" autofocus></label><label class="field">CNPJ <small>opcional</small><input name="cnpj" placeholder="00.000.000/0000-00"></label><button class="button button-primary">Salvar empreiteira</button></form>` : ''}
     <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="company-search" value="${escapeHtml(companyFilters.search)}" placeholder="Buscar empreiteira…"></label><select data-filter="company-status"><option value="">Todas as situações</option><option value="active" ${companyFilters.status === 'active' ? 'selected' : ''}>Ativas</option><option value="inactive" ${companyFilters.status === 'inactive' ? 'selected' : ''}>Desligadas</option></select><span class="results-count">${filtered.length} empreiteiras</span></div>
     <div class="surface table-wrap"><table><thead><tr><th>EMPREITEIRA</th><th>CNPJ</th><th>COLABORADORES</th><th>SITUAÇÃO</th><th>PASTA DRIVE</th><th>PRÉVIA</th></tr></thead><tbody>
       ${filtered.map((company) => {
         const workers = data.employees.filter((employee) => employee.companyId === company.id).length;
-        return `<tr class="click-row" data-action="view-company" data-id="${company.id}"><td><span class="company-avatar">${initials(company.name)}</span><strong>${escapeHtml(company.name)}</strong><small class="record-author">${creatorText(company.createdByName)}</small></td><td>${escapeHtml(company.cnpj || '—')}</td><td>${workers}</td><td><span class="pill ${company.status}">${statusText(company.status)}</span></td><td><button class="text-button" data-action="drive-info">↗ Ver pasta</button></td><td><button class="quick-view-button" data-action="quick-company" data-id="${company.id}" aria-label="Prévia rápida de ${escapeHtml(company.name)}" title="Prévia rápida">◫</button></td></tr>`;
+        const rowAction = company.driveOnly ? 'open-drive-company' : 'view-company';
+        const rowId = company.driveOnly ? company.driveFolderId : company.id;
+        const author = company.driveOnly ? 'Pasta sincronizada do Drive · somente consulta' : creatorText(company.createdByName);
+        const driveButton = company.driveFolderId
+          ? `<button class="text-button" data-action="open-drive-company" data-id="${escapeHtml(company.driveFolderId)}" data-value="${escapeHtml(company.driveFolderName || company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}">↗ Ver pasta</button>`
+          : '<span class="settings-note">Sem pasta vinculada</span>';
+        const rowStatus = companyListStatus(company);
+        return `<tr class="click-row" data-action="${rowAction}" data-id="${escapeHtml(rowId)}" data-value="${escapeHtml(company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}"><td><span class="company-avatar">${initials(company.name)}</span><strong>${escapeHtml(company.name)}</strong><small class="record-author">${author}</small></td><td>${escapeHtml(company.cnpj || '—')}</td><td>${company.driveOnly ? '—' : workers}</td><td><span class="pill ${rowStatus}">${statusText(rowStatus)}</span></td><td>${driveButton}</td><td>${company.driveOnly ? '—' : `<button class="quick-view-button" data-action="quick-company" data-id="${escapeHtml(company.id)}" aria-label="Prévia rápida de ${escapeHtml(company.name)}" title="Prévia rápida">◫</button>`}</td></tr>`;
       }).join('') || `<tr><td colspan="6"><div class="no-data"><strong>Nenhuma empreiteira encontrada</strong><small>Ajuste a busca ou cadastre uma nova.</small></div></td></tr>`}
     </tbody></table></div>`;
 }
@@ -464,7 +507,7 @@ function renderCompanyPage(company) {
     <div class="record-toolbar"><button class="text-button" data-action="back-to-record-list">← Voltar para empreiteiras</button><button class="button button-light" data-action="quick-company" data-id="${company.id}">◫ Prévia rápida</button>${isAdmin ? `<button class="button button-danger" data-action="delete-company" data-id="${company.id}">Excluir empreiteira</button>` : ''}</div>
     <section class="surface record-hero"><span class="company-avatar record-avatar">${initials(company.name)}</span><div class="record-identity"><span class="eyebrow">EMPREITEIRA</span><h2>${escapeHtml(company.name)}</h2><p>CNPJ ${escapeHtml(company.cnpj || 'não informado')} · ${documentCount} documentos cadastrados</p><small class="record-author">${creatorText(company.createdByName)}</small><span class="pill ${company.status}">${statusText(company.status)}</span></div>${canManageRecords ? `<button class="button ${company.status === 'active' ? 'button-danger' : 'button-primary'}" data-action="toggle-company-status" data-id="${company.id}">${company.status === 'active' ? 'Desligar empreiteira' : 'Reativar empreiteira'}</button>` : ''}</section>
     <div class="record-stat-grid"><article class="surface record-stat"><span>COLABORADORES ATIVOS</span><strong>${activeCount}</strong></article><article class="surface record-stat"><span>COLABORADORES DESLIGADOS</span><strong>${inactiveCount}</strong></article><article class="surface record-stat"><span>DOCUMENTOS ARQUIVADOS</span><strong>${documentCount}</strong></article></div>
-    <section class="surface record-section"><div class="section-heading"><div><h2>Colaboradores</h2><p>Escolha entre acesso rápido ou ficha completa para cada pessoa.</p></div><div class="section-heading-actions">${canManageRecords && company.status === 'active' ? '<button class="button button-primary" type="button" data-action="toggle-company-employee-form">＋ Novo colaborador</button>' : ''}<button class="button button-light" data-action="drive-info">↗ Pasta no Drive</button></div></div>
+    <section class="surface record-section"><div class="section-heading"><div><h2>Colaboradores</h2><p>Escolha entre acesso rápido ou ficha completa para cada pessoa.</p></div><div class="section-heading-actions">${canManageRecords && company.status === 'active' ? '<button class="button button-primary" type="button" data-action="toggle-company-employee-form">＋ Novo colaborador</button>' : ''}${company.driveFolderId ? `<button class="button button-light" data-action="open-drive-company" data-id="${escapeHtml(company.driveFolderId)}" data-value="${escapeHtml(company.driveFolderName || company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}">↗ Pasta no Drive</button>` : '<button class="button button-light" data-action="drive-info">↗ Consultar Drive</button>'}</div></div>
       ${showCompanyEmployeeForm && canManageRecords && company.status === 'active' ? renderEmployeeForm(company.id) : ''}
       <div class="section-tabs"><button class="${companyTab === 'active' ? 'active' : ''}" data-action="company-tab" data-value="active">Ativos (${activeCount})</button><button class="${companyTab === 'inactive' ? 'active' : ''}" data-action="company-tab" data-value="inactive">Desligados (${inactiveCount})</button></div>
       <div class="record-people">${employees.map((employee) => {
@@ -572,7 +615,7 @@ function renderCompanyDrawer(company) {
   const activeCount = data.employees.filter((employee) => employee.companyId === company.id && employee.status === 'active').length;
   const inactiveCount = data.employees.filter((employee) => employee.companyId === company.id && employee.status === 'inactive').length;
   return `<div class="scrim" data-action="close-overlay"></div><aside class="drawer narrow" role="dialog" aria-label="Prévia rápida da empreiteira"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PRÉVIA RÁPIDA DA EMPREITEIRA</span><button class="close-button" data-action="close-overlay">×</button></div><span class="company-avatar" style="width:42px;height:42px;margin-top:17px">${initials(company.name)}</span><h2>${escapeHtml(company.name)}</h2><small class="record-author">${creatorText(company.createdByName)}</small><span class="pill ${company.status}">${statusText(company.status)}</span><button class="text-button drawer-open-page" data-action="view-company" data-id="${company.id}">Abrir página completa →</button></div>
-    <div class="drawer-body"><div class="drawer-facts"><div><span>CNPJ</span><strong>${escapeHtml(company.cnpj || 'Não informado')}</strong></div><div><span>COLABORADORES ATIVOS</span><strong>${activeCount}</strong></div><div><span>COLABORADORES DESLIGADOS</span><strong>${inactiveCount}</strong></div></div><button class="button button-light" style="width:100%;margin-top:13px" data-action="drive-info">↗ Ver pasta no Drive</button>
+    <div class="drawer-body"><div class="drawer-facts"><div><span>CNPJ</span><strong>${escapeHtml(company.cnpj || 'Não informado')}</strong></div><div><span>COLABORADORES ATIVOS</span><strong>${activeCount}</strong></div><div><span>COLABORADORES DESLIGADOS</span><strong>${inactiveCount}</strong></div></div>${company.driveFolderId ? `<button class="button button-light" style="width:100%;margin-top:13px" data-action="open-drive-company" data-id="${escapeHtml(company.driveFolderId)}" data-value="${escapeHtml(company.driveFolderName || company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}">↗ Ver pasta no Drive</button>` : '<button class="button button-light" style="width:100%;margin-top:13px" data-action="drive-info">↗ Consultar Drive</button>'}
       <div class="section-tabs"><button class="${companyTab === 'active' ? 'active' : ''}" data-action="company-tab" data-value="active">Ativos (${activeCount})</button><button class="${companyTab === 'inactive' ? 'active' : ''}" data-action="company-tab" data-value="inactive">Desligados (${inactiveCount})</button></div>
       ${employees.map((employee) => `<div class="drawer-worker"><button class="worker-row" data-action="view-employee" data-id="${employee.id}"><span class="avatar" style="width:29px;height:29px;font-size:8px">${initials(employee.fullName)}</span><span><strong>${escapeHtml(employee.fullName)}</strong><small>${escapeHtml(employee.jobTitle || 'Atuação não informada')}</small></span><span class="worker-open-label">Completo →</span></button><button class="drawer-quick-button" data-action="quick-employee" data-id="${employee.id}">Rápido</button></div>`).join('') || '<div class="no-data"><strong>Nenhum colaborador nesta lista</strong></div>'}
       ${canManageRecords ? `<div class="action-stack"><button class="button ${company.status === 'active' ? 'button-danger' : 'button-primary'}" data-action="toggle-company-status" data-id="${company.id}">${company.status === 'active' ? 'Desligar empreiteira' : 'Reativar empreiteira'}</button></div>` : ''}<p class="hint">Ao desligar a empreiteira, todos os colaboradores ativos também são desligados. O histórico e os documentos são preservados.</p>
@@ -599,6 +642,20 @@ function renderDriveInfo() {
   const folderId = drawer?.folderId || 'root';
   const folderName = drawer?.folderName || 'Meu Drive';
   return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box drive-browser" role="dialog" aria-label="Google Drive somente leitura"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">SOMENTE LEITURA</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Google Drive</h2><p>Consulte e visualize itens da conta conectada. O sistema não altera o Drive.</p></div><div class="drawer-body"><div id="drive-status" class="settings-group"><h3>Conferindo conexão…</h3></div>${isAdmin ? '<div class="action-stack"><button class="button button-primary" data-action="connect-drive">Conectar conta para consulta</button><button class="button button-light" data-action="disconnect-drive" hidden>Desconectar</button></div>' : ''}<form class="drive-search" data-form="drive-search"><input name="query" type="search" minlength="2" maxlength="120" placeholder="Buscar arquivos no Drive" aria-label="Buscar arquivos no Drive"><button class="button button-light">Buscar</button></form><div class="drive-browser-toolbar"><button class="button button-light" data-action="drive-root">Meu Drive</button><button class="button button-light" data-action="drive-shared">Compartilhados comigo</button><strong>${escapeHtml(folderName)}</strong><button class="button button-light" data-action="drive-back" hidden>← Voltar</button></div><div id="drive-files" class="drive-files" data-folder-id="${escapeHtml(folderId)}"><p class="settings-note">Carregando itens do Drive…</p></div><button class="button button-light" data-action="close-overlay">Fechar</button></div></div></section>`;
+}
+
+function openDriveCompanyFolder(folderId, folderName, parentFolderId, archived = false) {
+  drawer = {
+    type: 'drive-info', folderId, folderName, parentFolderId,
+    sharedWithMe: false,
+    folderTrail: parentFolderId ? [{
+      id: parentFolderId,
+      name: archived ? '*ENCERRADAS - ASSESSORIA' : 'EMPREITEIRA',
+      sharedWithMe: false,
+    }] : [],
+  };
+  renderDrawer();
+  loadDriveStatus();
 }
 
 function openCompanyPage(id) {
@@ -637,6 +694,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'toggle-company-employee-form') { showCompanyEmployeeForm = !showCompanyEmployeeForm; companyTab = 'active'; render(); }
   else if (action === 'view-company') openCompanyPage(id);
   else if (action === 'view-employee') openEmployeePage(id);
+  else if (action === 'open-drive-company') openDriveCompanyFolder(id, value, button.dataset.parentId, button.dataset.archive === 'true');
   else if (action === 'quick-company' || action === 'open-company') { drawer = { type: 'company', id }; drawerReturn = null; companyTab = 'active'; renderDrawer(); }
   else if (action === 'quick-employee' || action === 'open-employee') { drawerReturn = drawer?.type === 'company' ? drawer : null; drawer = { type: 'employee', id }; showDocumentForm = false; expiryDrafts = {}; renderDrawer(); }
   else if (action === 'back-to-record-list') backFromRecord();
