@@ -103,7 +103,7 @@ let remoteDataLoaded = false;
 let remoteDataLoadError = '';
 let driveContractorFolders = { active: [], archived: [], contractorRoot: null, archive: null };
 let driveContractorFoldersError = '';
-let driveCompanyView = { companyFolderId: '', companyName: '', parentFolderId: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', assignments: { activeFolderId: null, activeFolderName: null, inactiveFolderId: null, inactiveFolderName: null }, assignmentsLoading: false, permittedFolderRootId: '' };
+let driveCompanyView = { companyFolderId: '', companyName: '', parentFolderId: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', assignments: { activeFolderId: null, activeFolderName: null, inactiveFolderId: null, inactiveFolderName: null }, assignmentsLoading: false, permittedFolderRootId: '', viewingAssignmentType: '', returnPage: 'companies', returnRecord: null };
 
 function loadSystemPreferences() {
   try {
@@ -314,7 +314,8 @@ function showToast(message) {
 }
 
 function render() {
-  const activeSection = page === 'company-detail' || page === 'drive-company-detail' ? 'companies' : page === 'employee-detail' ? 'employees' : page;
+  if (page === 'drive-company-config' && !isAdmin) page = 'drive-company-detail';
+  const activeSection = page === 'company-detail' || page === 'drive-company-detail' || page === 'drive-company-config' ? 'companies' : page === 'employee-detail' ? 'employees' : page;
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.page === activeSection));
   document.querySelector('#nav-company-count').textContent = remoteDataLoaded ? companiesForTable().filter((company) => companyListStatus(company) === 'active').length : '…';
   document.querySelector('#nav-employee-count').textContent = remoteDataLoaded ? data.employees.filter((employee) => employee.status === 'active').length : '…';
@@ -329,8 +330,9 @@ function render() {
   const sectionName = activeSection === 'home' ? 'Visão geral' : activeSection === 'companies' ? 'Empreiteiras' : activeSection === 'employees' ? 'Colaboradores' : 'Configurações';
   document.querySelector('#breadcrumb-current').textContent = companyDetail ? `Empreiteiras / ${companyDetail.name}`
     : page === 'drive-company-detail' ? `Empreiteiras / ${driveCompanyView.companyName}`
+      : page === 'drive-company-config' ? `Empreiteiras / ${driveCompanyView.companyName} / Configurar`
       : employeeDetail ? `Colaboradores / ${employeeDetail.fullName}` : sectionName;
-  document.querySelector('#page-title').textContent = companyDetail?.name || (page === 'drive-company-detail' ? driveCompanyView.companyName : '') || employeeDetail?.fullName
+  document.querySelector('#page-title').textContent = page === 'drive-company-config' ? 'Configurar Empreiteira' : companyDetail?.name || (page === 'drive-company-detail' ? driveCompanyView.companyName : '') || employeeDetail?.fullName
     || (page === 'home' ? 'Bom dia, equipe' : sectionName);
   main.innerHTML = page === 'home' ? renderDashboard()
     : page === 'companies' ? renderCompanies()
@@ -338,6 +340,7 @@ function render() {
     : page === 'settings' ? renderSystemSettings()
     : page === 'company-detail' ? renderCompanyPage(companyDetail)
     : page === 'drive-company-detail' ? renderDriveCompanyPage()
+    : page === 'drive-company-config' ? renderDriveCompanyConfigPage()
     : renderEmployeePage(employeeDetail);
   main.classList.remove('content-enter');
   void main.offsetWidth;
@@ -533,8 +536,7 @@ function renderCompanyPage(company) {
 }
 
 function renderDriveCompanyPage() {
-  const isCompanyRoot = driveCompanyView.folderId === driveCompanyView.companyFolderId;
-  const needsFolderChoice = !isAdmin && !driveCompanyView.permittedFolderRootId;
+  const needsFolderChoice = !driveCompanyView.viewingAssignmentType;
   const folders = (driveCompanyView.entries || []).filter((entry) => entry.mimeType === 'application/vnd.google-apps.folder');
   const files = (driveCompanyView.entries || []).filter((entry) => entry.mimeType !== 'application/vnd.google-apps.folder');
   const path = [...driveCompanyView.folderTrail.map((item) => item.name), driveCompanyView.folderName].filter(Boolean).join(' / ');
@@ -542,17 +544,35 @@ function renderDriveCompanyPage() {
     const key = type === 'active' ? 'active' : 'inactive';
     const folderId = driveCompanyView.assignments[`${key}FolderId`];
     const folderName = driveCompanyView.assignments[`${key}FolderName`];
-    return `<div class="drive-assignment-item"><span>${label}</span><strong>${driveCompanyView.assignmentsLoading ? 'Carregando configuração…' : escapeHtml(folderName || 'Pasta não selecionada')}</strong>${folderId ? `<button class="button button-light" data-action="open-assigned-drive-folder" data-type="${type}">${isAdmin ? 'Abrir pasta selecionada' : 'Visualizar pasta'}</button>` : ''}${isAdmin && folderId ? `<button class="text-button danger-text" data-action="clear-drive-folder-assignment" data-type="${type}">Remover seleção</button>` : ''}</div>`;
+    return `<div class="drive-assignment-item"><span>${label}</span><strong>${driveCompanyView.assignmentsLoading ? 'Carregando configuração…' : escapeHtml(folderName || 'Pasta não selecionada')}</strong>${folderId ? `<button class="button button-light" data-action="open-assigned-drive-folder" data-type="${type}">Visualizar pasta</button>` : ''}</div>`;
   }).join('');
   return `<div class="record-page">
-    <div class="record-toolbar"><button class="text-button" data-action="drive-company-list-back">← Voltar para empreiteiras</button>${!isAdmin && driveCompanyView.permittedFolderRootId && !driveCompanyView.folderTrail.length ? '<button class="text-button" data-action="drive-assigned-folders-back">← Pastas liberadas</button>' : ''}${!isAdmin && driveCompanyView.permittedFolderRootId && driveCompanyView.folderTrail.length ? '<button class="button button-light" data-action="drive-company-back">← Voltar uma pasta</button>' : ''}<span class="pill active">Drive · somente leitura</span></div>
-    <section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveCompanyView.companyName)}</span><div class="record-identity"><span class="eyebrow">EMPREITEIRA DO DRIVE</span><h2>${escapeHtml(driveCompanyView.companyName)}</h2><p>${escapeHtml(path || driveCompanyView.companyName)} · pasta compartilhada</p><small class="record-author">Dados exibidos para consulta. O Drive não será alterado.</small><span class="pill ${driveCompanyView.archived ? 'inactive' : 'active'}">${driveCompanyView.archived ? 'Desligada' : 'Ativa'}</span></div></section>
-    ${isAdmin ? `<section class="surface record-section drive-folder-assignment"><div class="section-heading"><div><h2>Pastas de funcionários</h2><p>Navegue até a pasta correta e defina a pasta atual como funcionários ativos ou desligados. Esta escolha fica salva para toda a equipe.</p></div><span class="pill active">Configuração somente leitura</span></div><div class="settings-group drive-assignment-current"><strong>Pasta atual: ${escapeHtml(path || driveCompanyView.companyName)}</strong><div class="section-heading-actions"><button class="button button-light" data-action="assign-drive-current-folder" data-type="active" ${driveCompanyView.loading ? 'disabled' : ''}>Usar como ativos</button><button class="button button-light" data-action="assign-drive-current-folder" data-type="inactive" ${driveCompanyView.loading ? 'disabled' : ''}>Usar como desligados</button></div></div><div class="drive-assignment-grid">${assignmentCards}</div></section>` : `<section class="surface record-section drive-folder-assignment"><div class="section-heading"><div><h2>Pastas liberadas pelo administrador</h2><p>Você pode visualizar somente as pastas selecionadas para esta empreiteira.</p></div><span class="pill active">Somente consulta</span></div><div class="drive-assignment-grid">${assignmentCards}</div></section>`}
-    ${!needsFolderChoice ? `<div class="record-stat-grid"><article class="surface record-stat"><span>${isCompanyRoot ? 'OBRAS OU PASTAS DE COLABORADORES' : 'PASTAS NESTA ETAPA'}</span><strong>${folders.length}</strong></article><article class="surface record-stat"><span>ARQUIVOS NESTA PASTA</span><strong>${files.length}</strong></article><article class="surface record-stat"><span>ORIGEM</span><strong>Google Drive</strong></article></div>
-    <section class="surface record-section"><div class="section-heading"><div><h2>${isCompanyRoot ? 'Obras e pastas de colaboradores' : 'Conteúdo da pasta'}</h2><p>${isCompanyRoot ? 'Empreiteiras com uma obra mostram as pastas dos colaboradores aqui. Com várias obras, abra primeiro a pasta da obra.' : 'Abra as pastas para continuar navegando ou visualize os arquivos disponíveis.'}</p></div>${isAdmin && driveCompanyView.folderTrail.length ? '<button class="button button-light" data-action="drive-company-back">← Voltar uma pasta</button>' : ''}</div>
+    <div class="record-toolbar"><button class="text-button" data-action="drive-company-list-back">← ${driveCompanyView.returnPage === 'company-detail' ? 'Voltar para empreiteira' : 'Voltar para empreiteiras'}</button>${driveCompanyView.viewingAssignmentType && !driveCompanyView.folderTrail.length ? '<button class="text-button" data-action="drive-assigned-folders-back">← Pastas liberadas</button>' : ''}${driveCompanyView.viewingAssignmentType && driveCompanyView.folderTrail.length ? '<button class="button button-light" data-action="drive-company-back">← Voltar uma pasta</button>' : ''}<span class="pill active">Drive · somente leitura</span></div>
+    <section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveCompanyView.companyName)}</span><div class="record-identity"><span class="eyebrow">EMPREITEIRA DO DRIVE</span><h2>${escapeHtml(driveCompanyView.companyName)}</h2><p>${escapeHtml(path || driveCompanyView.companyName)} · pasta compartilhada</p><small class="record-author">Dados exibidos para consulta. O Drive não será alterado.</small><span class="pill ${driveCompanyView.archived ? 'inactive' : 'active'}">${driveCompanyView.archived ? 'Desligada' : 'Ativa'}</span></div>${isAdmin ? '<button class="button button-primary drive-config-button" data-action="configure-drive-company">Configurar Empreiteira</button>' : ''}</section>
+    <section class="surface record-section drive-folder-assignment"><div class="section-heading"><div><h2>Pastas liberadas pelo administrador</h2><p>Você pode visualizar somente as pastas selecionadas para esta empreiteira.</p></div><span class="pill active">Somente consulta</span></div><div class="drive-assignment-grid">${assignmentCards}</div></section>
+    ${!needsFolderChoice ? `<div class="record-stat-grid"><article class="surface record-stat"><span>PASTAS NESTA ETAPA</span><strong>${folders.length}</strong></article><article class="surface record-stat"><span>ARQUIVOS NESTA PASTA</span><strong>${files.length}</strong></article><article class="surface record-stat"><span>ORIGEM</span><strong>Google Drive</strong></article></div>
+    <section class="surface record-section"><div class="section-heading"><div><h2>Conteúdo da pasta selecionada</h2><p>Abra as pastas para continuar navegando ou visualize os arquivos disponíveis.</p></div></div>
       ${driveCompanyView.loading ? '<div class="no-data"><strong>Carregando conteúdo do Drive…</strong></div>' : driveCompanyView.error ? `<div class="no-data"><strong>Não foi possível carregar esta pasta</strong><small>${escapeHtml(driveCompanyView.error)}</small></div>` : ''}
       ${!driveCompanyView.loading && !driveCompanyView.error ? `<div class="record-people">${folders.map((folder) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▰</span><span class="record-person-copy"><strong>${escapeHtml(folder.name || 'Pasta sem nome')}</strong><small>Pasta do Drive · somente consulta</small></span></div><div class="access-options"><button class="row-access-button full" data-action="drive-company-open-folder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name || 'Pasta')}">Abrir pasta</button></div></article>`).join('')}${files.map((file) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▤</span><span class="record-person-copy"><strong>${escapeHtml(file.name || 'Arquivo sem nome')}</strong><small>${escapeHtml(file.mimeType || 'Arquivo')}${file.modifiedTime ? ` · Atualizado ${escapeHtml(new Date(file.modifiedTime).toLocaleDateString('pt-BR'))}` : ''}</small></span></div><div class="access-options">${file.webViewLink ? `<a class="row-access-button full" href="${escapeHtml(file.webViewLink)}" target="_blank" rel="noopener noreferrer">Visualizar arquivo</a>` : '<span class="settings-note">Sem link disponível</span>'}</div></article>`).join('')}${!folders.length && !files.length ? '<div class="no-data"><strong>Nenhuma pasta ou arquivo nesta etapa</strong></div>' : ''}</div>` : ''}
     </section>` : ''}
+  </div>`;
+}
+
+function renderDriveCompanyConfigPage() {
+  const folders = (driveCompanyView.entries || []).filter((entry) => entry.mimeType === 'application/vnd.google-apps.folder');
+  const files = (driveCompanyView.entries || []).filter((entry) => entry.mimeType !== 'application/vnd.google-apps.folder');
+  const path = [...driveCompanyView.folderTrail.map((item) => item.name), driveCompanyView.folderName].filter(Boolean).join(' / ');
+  const rows = [...folders.map((folder) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▰</span><span class="record-person-copy"><strong>${escapeHtml(folder.name || 'Pasta sem nome')}</strong><small>Pasta do Drive · somente consulta</small></span></div><div class="access-options"><button class="row-access-button full" data-action="drive-company-open-folder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name || 'Pasta')}">Abrir pasta</button></div></article>`), ...files.map((file) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▤</span><span class="record-person-copy"><strong>${escapeHtml(file.name || 'Arquivo sem nome')}</strong><small>${escapeHtml(file.mimeType || 'Arquivo')}</small></span></div><div class="access-options">${file.webViewLink ? `<a class="row-access-button full" href="${escapeHtml(file.webViewLink)}" target="_blank" rel="noopener noreferrer">Visualizar arquivo</a>` : ''}</div></article>`)].join('');
+  const assignmentCards = [['active', 'Funcionários ativos'], ['inactive', 'Funcionários desligados']].map(([type, label]) => {
+    const key = type === 'active' ? 'active' : 'inactive';
+    const folderId = driveCompanyView.assignments[`${key}FolderId`];
+    const folderName = driveCompanyView.assignments[`${key}FolderName`];
+    return `<div class="drive-assignment-item"><span>${label}</span><strong>${driveCompanyView.assignmentsLoading ? 'Carregando configuração…' : escapeHtml(folderName || 'Pasta não selecionada')}</strong>${folderId ? `<button class="text-button" data-action="open-assigned-drive-folder" data-type="${type}">Abrir pasta selecionada</button><button class="text-button danger-text" data-action="clear-drive-folder-assignment" data-type="${type}">Remover seleção</button>` : ''}</div>`;
+  }).join('');
+  return `<div class="record-page"><div class="record-toolbar"><button class="text-button" data-action="close-drive-company-config">← Voltar para empreiteira</button><span class="pill active">Configuração · somente administrador</span></div>
+    <section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveCompanyView.companyName)}</span><div class="record-identity"><span class="eyebrow">CONFIGURAR EMPREITEIRA</span><h2>${escapeHtml(driveCompanyView.companyName)}</h2><p>Selecione no Drive as pastas de funcionários ativos e desligados.</p><small class="record-author">A configuração será compartilhada com a equipe. O Drive não será alterado.</small></div></section>
+    <section class="surface record-section drive-folder-assignment"><div class="section-heading"><div><h2>Pastas de funcionários</h2><p>Navegue até a pasta correta e defina a pasta atual para cada situação.</p></div><span class="pill active">Somente leitura</span></div><div class="settings-group drive-assignment-current"><strong>Pasta atual: ${escapeHtml(path || driveCompanyView.companyName)}</strong><div class="section-heading-actions"><button class="button button-light" data-action="assign-drive-current-folder" data-type="active" ${driveCompanyView.loading ? 'disabled' : ''}>Usar como ativos</button><button class="button button-light" data-action="assign-drive-current-folder" data-type="inactive" ${driveCompanyView.loading ? 'disabled' : ''}>Usar como desligados</button></div></div><div class="drive-assignment-grid">${assignmentCards}</div></section>
+    <section class="surface record-section"><div class="section-heading"><div><h2>Pastas e arquivos do Drive</h2><p>Abra as pastas até chegar à pasta dos funcionários.</p></div>${driveCompanyView.folderTrail.length ? '<button class="button button-light" data-action="drive-company-back">← Voltar uma pasta</button>' : ''}</div>${driveCompanyView.loading ? '<div class="no-data"><strong>Carregando conteúdo do Drive…</strong></div>' : driveCompanyView.error ? `<div class="no-data"><strong>Não foi possível carregar esta pasta</strong><small>${escapeHtml(driveCompanyView.error)}</small></div>` : `<div class="record-people">${rows || '<div class="no-data"><strong>Nenhuma pasta ou arquivo nesta etapa</strong></div>'}</div>`}</section>
   </div>`;
 }
 
@@ -682,18 +702,39 @@ function renderDriveInfo() {
 }
 
 function openDriveCompanyFolder(folderId, folderName, parentFolderId, archived = false) {
+  const returnPage = page === 'company-detail' ? 'company-detail' : 'companies';
+  const returnRecord = returnPage === 'company-detail' ? record : null;
   page = 'drive-company-detail';
-  record = { type: 'drive-company', returnPage: 'companies' };
+  record = { type: 'drive-company', returnPage };
   drawer = null; drawerReturn = null;
   driveCompanyView = {
     companyFolderId: folderId, companyName: folderName, parentFolderId, archived,
-    folderId: isAdmin ? folderId : '', folderName: isAdmin ? folderName : 'Pastas liberadas', folderTrail: [], entries: [], loading: isAdmin, error: '',
+    folderId: '', folderName: 'Pastas liberadas', folderTrail: [], entries: [], loading: false, error: '',
     assignments: { activeFolderId: null, activeFolderName: null, inactiveFolderId: null, inactiveFolderName: null }, assignmentsLoading: true,
-    permittedFolderRootId: '',
+    permittedFolderRootId: '', viewingAssignmentType: '', returnPage, returnRecord,
   };
   render();
-  if (isAdmin) loadDriveCompanyContents(folderId);
   loadDriveEmployeeFolderAssignments(folderId);
+}
+
+function openDriveCompanyConfig() {
+  if (!isAdmin) return;
+  page = 'drive-company-config';
+  driveCompanyView.folderId = driveCompanyView.companyFolderId;
+  driveCompanyView.folderName = driveCompanyView.companyName;
+  driveCompanyView.folderTrail = [];
+  driveCompanyView.entries = [];
+  driveCompanyView.viewingAssignmentType = '';
+  driveCompanyView.loading = true;
+  driveCompanyView.error = '';
+  render();
+  loadDriveCompanyContents(driveCompanyView.companyFolderId);
+}
+
+function closeDriveCompanyConfig() {
+  if (!isAdmin) return;
+  page = 'drive-company-detail';
+  returnToAssignedDriveFolders();
 }
 
 async function loadDriveEmployeeFolderAssignments(contractorFolderId = driveCompanyView.companyFolderId) {
@@ -729,6 +770,7 @@ function openAssignedDriveEmployeeFolder(type) {
   if (!folderId) return;
   driveCompanyView.folderTrail = [];
   driveCompanyView.permittedFolderRootId = isAdmin ? '' : folderId;
+  driveCompanyView.viewingAssignmentType = type;
   driveCompanyView.folderId = folderId;
   driveCompanyView.folderName = folderName;
   driveCompanyView.entries = [];
@@ -737,6 +779,7 @@ function openAssignedDriveEmployeeFolder(type) {
 
 function returnToAssignedDriveFolders() {
   driveCompanyView.permittedFolderRootId = '';
+  driveCompanyView.viewingAssignmentType = '';
   driveCompanyView.folderId = '';
   driveCompanyView.folderName = 'Pastas liberadas';
   driveCompanyView.folderTrail = [];
@@ -784,9 +827,11 @@ function backDriveCompanySubfolder() {
 }
 
 function closeDriveCompanyPage() {
-  page = 'companies';
-  record = null;
-  driveCompanyView = { companyFolderId: '', companyName: '', parentFolderId: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', assignments: { activeFolderId: null, activeFolderName: null, inactiveFolderId: null, inactiveFolderName: null }, assignmentsLoading: false, permittedFolderRootId: '' };
+  const returnPage = driveCompanyView.returnPage || 'companies';
+  const returnRecord = driveCompanyView.returnRecord;
+  page = returnPage;
+  record = returnPage === 'company-detail' ? returnRecord : null;
+  driveCompanyView = { companyFolderId: '', companyName: '', parentFolderId: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', assignments: { activeFolderId: null, activeFolderName: null, inactiveFolderId: null, inactiveFolderName: null }, assignmentsLoading: false, permittedFolderRootId: '', viewingAssignmentType: '', returnPage: 'companies', returnRecord: null };
   render();
 }
 
@@ -827,6 +872,8 @@ document.addEventListener('click', (event) => {
   else if (action === 'view-company') openCompanyPage(id);
   else if (action === 'view-employee') openEmployeePage(id);
   else if (action === 'open-drive-company') openDriveCompanyFolder(id, value, button.dataset.parentId, button.dataset.archive === 'true');
+  else if (action === 'configure-drive-company' && isAdmin) openDriveCompanyConfig();
+  else if (action === 'close-drive-company-config' && isAdmin) closeDriveCompanyConfig();
   else if (action === 'drive-company-list-back') closeDriveCompanyPage();
   else if (action === 'drive-company-open-folder') openDriveCompanySubfolder(id, value);
   else if (action === 'drive-company-back') backDriveCompanySubfolder();

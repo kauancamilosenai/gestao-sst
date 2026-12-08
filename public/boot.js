@@ -37,6 +37,8 @@ function enterApp(user) {
   if (manageUsersButton) manageUsersButton.hidden = user.role !== 'admin';
   const driveButton = document.querySelector('.button-drive');
   if (driveButton) driveButton.hidden = user.role !== 'admin';
+  const driveStatus = document.querySelector('.connection-state');
+  if (driveStatus) driveStatus.hidden = user.role !== 'admin';
   const display = document.querySelector('.signed-user > span:nth-child(2)');
   if (display) {
     display.querySelector('strong').textContent = user.fullName;
