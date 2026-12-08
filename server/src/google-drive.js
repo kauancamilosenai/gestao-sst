@@ -121,6 +121,17 @@ async function assertDriveDescendant(accessToken, folderId, contractorFolderId) 
   throw Object.assign(new Error('A pasta escolhida não pertence a esta empreiteira.'), { status: 400, expose: true });
 }
 
+async function assertFolderReadableForUser(user, accessToken, folderId, allowedRootId) {
+  if (user?.role === 'admin') return;
+  if (!allowedRootId || allowedRootId.length > 300 || /[\r\n]/.test(allowedRootId)) {
+    throw Object.assign(new Error('O administrador ainda não liberou esta pasta para consulta.'), { status: 403, expose: true });
+  }
+  const { rowCount } = await pool.query(`SELECT 1 FROM google_drive_contractor_folders
+    WHERE active_folder_id=$1 OR inactive_folder_id=$1 LIMIT 1`, [allowedRootId]);
+  if (!rowCount) throw Object.assign(new Error('Esta pasta não foi liberada pelo administrador.'), { status: 403, expose: true });
+  await assertDriveDescendant(accessToken, folderId, allowedRootId);
+}
+
 export function registerGoogleDriveRoutes(app, asyncRoute) {
   // OAuth callback is intentionally handled before the app's session middleware:
   // Google returns here without our application cookie. A one-use state binds it
@@ -202,6 +213,12 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const folderId = String(req.query.folderId || 'root');
     if (folderId.length > 300 || /[\r\n]/.test(folderId)) throw Object.assign(new Error('Pasta inválida.'), { status: 400, expose: true });
     const sharedWithMe = req.query.sharedWithMe === 'true' && folderId === 'root';
+    if (req.user?.role !== 'admin') {
+      if (sharedWithMe || folderId === 'root') {
+        throw Object.assign(new Error('A navegação geral do Drive está disponível somente para administradores.'), { status: 403, expose: true });
+      }
+      await assertFolderReadableForUser(req.user, accessToken, folderId, String(req.query.allowedRootId || ''));
+    }
     const q = sharedWithMe
       ? 'sharedWithMe = true and trashed = false'
       : `'${escapeDriveQuery(folderId)}' in parents and trashed=false`;
@@ -247,8 +264,8 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
   }));
 
   app.put('/api/drive/contractor-folders', asyncRoute(async (req, res) => {
-    if (!['admin', 'manager'].includes(req.user?.role)) {
-      return res.status(403).json({ error: 'Seu nível de acesso não permite configurar essas pastas.' });
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ error: 'Somente administradores podem configurar essas pastas.' });
     }
     const contractorFolderId = String(req.body?.companyFolderId || '');
     if (!contractorFolderId || contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId)) {
@@ -275,6 +292,9 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
   }));
 
   app.get('/api/drive/files/:id', asyncRoute(async (req, res) => {
+    if (req.user?.role !== 'admin') {
+      throw Object.assign(new Error('A consulta direta de arquivos do Drive está disponível somente para administradores.'), { status: 403, expose: true });
+    }
     const accessToken = await getAccessToken();
     const fileId = encodeURIComponent(req.params.id);
     const response = await googleRequest(`${DRIVE_API}/files/${fileId}?fields=${encodeURIComponent('id,name,mimeType,modifiedTime,webViewLink,parents,size,description')}`, {
@@ -285,6 +305,9 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
   }));
 
   app.get('/api/drive/search', asyncRoute(async (req, res) => {
+    if (req.user?.role !== 'admin') {
+      throw Object.assign(new Error('A busca geral do Drive está disponível somente para administradores.'), { status: 403, expose: true });
+    }
     const term = String(req.query.q || '').trim();
     if (term.length < 2 || term.length > 120) return res.json({ files: [] });
     const accessToken = await getAccessToken();
