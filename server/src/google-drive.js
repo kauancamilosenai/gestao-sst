@@ -65,19 +65,36 @@ async function listDriveFiles(accessToken, query, pageToken) {
   return response.json();
 }
 
+async function listAllDriveFiles(accessToken, query) {
+  const files = [];
+  let pageToken;
+  do {
+    const page = await listDriveFiles(accessToken, query, pageToken);
+    files.push(...(page.files || []));
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  return files;
+}
+
 const escapeDriveQuery = (value) => String(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'");
 const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
 
 async function findDriveFolder(accessToken, name, parentId = null) {
-  const parentQuery = parentId
-    ? `'${escapeDriveQuery(parentId)}' in parents and `
-    : 'sharedWithMe = true and ';
-  const query = `${parentQuery}name = '${escapeDriveQuery(name)}' and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`;
-  const { files = [] } = await listDriveFiles(accessToken, query);
-  if (files.length > 1) {
+  const query = parentId
+    ? `'${escapeDriveQuery(parentId)}' in parents and trashed = false`
+    : 'sharedWithMe = true and trashed = false';
+  const nameKey = name.trim().toLocaleLowerCase('pt-BR');
+  const matches = (await listAllDriveFiles(accessToken, query)).filter((file) =>
+    file.mimeType === DRIVE_FOLDER_MIME && file.name?.trim().toLocaleLowerCase('pt-BR') === nameKey);
+  if (matches.length > 1) {
     throw Object.assign(new Error(`Há mais de uma pasta chamada “${name}” neste nível do Drive.`), { status: 409, expose: true });
   }
-  return files[0] || null;
+  return matches[0] || null;
+}
+
+async function listChildFolders(accessToken, parentId) {
+  const files = await listAllDriveFiles(accessToken, `'${escapeDriveQuery(parentId)}' in parents and trashed = false`);
+  return files.filter((file) => file.mimeType === DRIVE_FOLDER_MIME);
 }
 
 export function registerGoogleDriveRoutes(app, asyncRoute) {
@@ -179,19 +196,12 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       }
     }
 
-    const { files: entries = [] } = await listDriveFiles(
-      accessToken,
-      `'${escapeDriveQuery(parent.id)}' in parents and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`,
-    );
+    const entries = await listChildFolders(accessToken, parent.id);
     const archive = entries.find((folder) => folder.name?.trim().toLocaleLowerCase('pt-BR') === '*encerradas - assessoria');
     const active = entries.filter((folder) => folder.id !== archive?.id);
     let archived = [];
     if (archive) {
-      const result = await listDriveFiles(
-        accessToken,
-        `'${escapeDriveQuery(archive.id)}' in parents and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`,
-      );
-      archived = result.files || [];
+      archived = await listChildFolders(accessToken, archive.id);
     }
 
     res.set('Cache-Control', 'no-store');
