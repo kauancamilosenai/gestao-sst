@@ -14,3 +14,4 @@ body[data-text-size="4"]{zoom:1.16}
 
 .date-chip{padding:9px 13px;border-color:#d7e5d7;background:#edf5eb;color:#456d4e;font-size:10px;font-weight:650;box-shadow:0 2px 5px rgba(33,54,40,.04)}
 .accessibility-dark-theme .date-chip{background:#26392b;border-color:#405644;color:#c0d8c3}
+.company-status-tabs{width:100%;margin:8px 0 11px}.company-status-tabs button{padding:9px;font-size:10px}

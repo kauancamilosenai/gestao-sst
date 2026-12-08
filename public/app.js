@@ -90,7 +90,7 @@ let showCompanyEmployeeForm = false;
 let showDocumentForm = false;
 let openDocumentFolders = new Set();
 let employeeFilters = { search: '', companyId: '', status: '', documentState: '' };
-let companyFilters = { search: '', status: '' };
+let companyFilters = { search: '', status: 'active' };
 let expiryDrafts = {};
 let systemPreferences = loadSystemPreferences();
 let accessibilityPreferences = loadAccessibilityPreferences();
@@ -444,13 +444,17 @@ function renderAttention(document) {
 }
 
 function renderCompanies() {
-  const filtered = companiesForTable().filter((company) => (!companyFilters.status || companyListStatus(company) === companyFilters.status)
+  const allCompanies = companiesForTable();
+  const activeCount = allCompanies.filter((company) => companyListStatus(company) === 'active').length;
+  const inactiveCount = allCompanies.filter((company) => companyListStatus(company) === 'inactive').length;
+  const filtered = allCompanies.filter((company) => (!companyFilters.status || companyListStatus(company) === companyFilters.status)
     && company.name.toLocaleLowerCase('pt-BR').includes(companyFilters.search.toLocaleLowerCase('pt-BR')))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   return `
     <div class="page-lead"><div><p>Cadastros internos e pastas ativas do Drive aparecem juntos. Clique em “Ver pasta” para consultar os arquivos da empreiteira.</p>${driveContractorFoldersError ? `<small class="settings-note">Não foi possível carregar as pastas do caminho informado no Drive: ${escapeHtml(driveContractorFoldersError)}</small>` : ''}</div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-company-form">＋ Nova empreiteira</button>' : ''}</div>
     ${showCompanyForm && canManageRecords ? `<form class="inline-form surface" data-form="company"><label class="field">Nome da empreiteira<input name="name" required placeholder="Razão social ou nome" autofocus></label><label class="field">CNPJ <small>opcional</small><input name="cnpj" placeholder="00.000.000/0000-00"></label><button class="button button-primary">Salvar empreiteira</button></form>` : ''}
-    <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="company-search" value="${escapeHtml(companyFilters.search)}" placeholder="Buscar empreiteira…"></label><select data-filter="company-status"><option value="">Todas as situações</option><option value="active" ${companyFilters.status === 'active' ? 'selected' : ''}>Ativas</option><option value="inactive" ${companyFilters.status === 'inactive' ? 'selected' : ''}>Desligadas</option></select><span class="results-count">${filtered.length} empreiteiras</span></div>
+    <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="company-search" value="${escapeHtml(companyFilters.search)}" placeholder="Buscar empreiteira…"></label><span class="results-count">${filtered.length} empreiteiras</span></div>
+    <div class="section-tabs company-status-tabs" role="group" aria-label="Filtrar empreiteiras por situação"><button type="button" class="${companyFilters.status === 'active' ? 'active' : ''}" data-action="company-status-filter" data-value="active" aria-pressed="${companyFilters.status === 'active'}">Ligadas (${activeCount})</button><button type="button" class="${companyFilters.status === 'inactive' ? 'active' : ''}" data-action="company-status-filter" data-value="inactive" aria-pressed="${companyFilters.status === 'inactive'}">Desligadas (${inactiveCount})</button></div>
     <div class="surface table-wrap"><table><thead><tr><th>EMPREITEIRA</th><th>CNPJ</th><th>COLABORADORES</th><th>SITUAÇÃO</th><th>PASTA DRIVE</th><th>PRÉVIA</th></tr></thead><tbody>
       ${filtered.map((company) => {
         const workers = data.employees.filter((employee) => employee.companyId === company.id).length;
@@ -762,6 +766,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'back-to-record-list') backFromRecord();
   else if (action === 'close-overlay') { drawer = drawerReturn; drawerReturn = null; renderDrawer(); }
   else if (action === 'company-tab') { companyTab = value; render(); }
+  else if (action === 'company-status-filter') { companyFilters.status = value; render(); }
   else if (action === 'toggle-document-folder') {
     const key = `${id}::${value}`;
     if (openDocumentFolders.has(key)) openDocumentFolders.delete(key);
@@ -832,7 +837,6 @@ document.addEventListener('change', (event) => {
   }
   if (!target.matches('[data-filter]')) return;
   const filter = target.dataset.filter;
-  if (filter === 'company-status') companyFilters.status = target.value;
   if (filter === 'employee-company') employeeFilters.companyId = target.value;
   if (filter === 'employee-status') employeeFilters.status = target.value;
   if (filter === 'employee-docs') employeeFilters.documentState = target.value;
@@ -1129,7 +1133,7 @@ async function endOtherSessions() {
 function resetDemo() {
   if (!window.confirm('Restaurar os dados de exemplo? As alterações feitas neste navegador serão apagadas.')) return;
   data = initialState(); employeeFilters = { search: '', companyId: '', status: '', documentState: '' };
-  companyFilters = { search: '', status: '' }; showCompanyForm = false; showEmployeeForm = false; showDocumentForm = false;
+  companyFilters = { search: '', status: 'active' }; showCompanyForm = false; showEmployeeForm = false; showDocumentForm = false;
   persist(); drawer = null; drawerReturn = null; record = null; openDocumentFolders = new Set(); page = 'home'; render(); showToast('Exemplos restaurados.');
 }
 
