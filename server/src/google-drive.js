@@ -307,14 +307,12 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     );
     const workCount = Number(assignment?.work_count) || 1;
     const workFolders = assignment?.work_folders || [];
-    const expectedRoots = workCount * 2;
+    const expectedRoots = workCount;
     const roots = [];
     for (let index = 1; index <= workCount; index += 1) {
       const work = workFolders.find((item) => Number(item.index) === index);
-      for (const status of ['active', 'inactive']) {
-        const folderId = work?.[`${status}FolderId`];
-        if (folderId) roots.push({ folderId, workIndex: index, status });
-      }
+      const folderId = work?.activeFolderId;
+      if (folderId) roots.push({ folderId, workIndex: index, status: 'active' });
     }
     const summary = { configuredRoots: roots.length, expectedRoots, employees: 0, files: 0, valid: 0, invalid: 0, noDate: 0, failedRoots: 0, complete: true };
     for (const root of roots) {
