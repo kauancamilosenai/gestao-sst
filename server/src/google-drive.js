@@ -123,7 +123,7 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
   let pending = employees.map((employee) => ({ folderId: employee.id, employeeId: employee.id, depth: 0 }));
   let visited = 0;
   while (pending.length) {
-    const batch = pending.splice(0, 20);
+    const batch = pending.splice(0, 6);
     const results = await Promise.all(batch.map(async (folder) => ({ folder, entries: await listAllDriveFiles(accessToken, `'${escapeDriveQuery(folder.folderId)}' in parents and trashed = false`) })));
     for (const { folder, entries } of results) {
       visited += 1;
@@ -290,6 +290,51 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const employees = await summarizeEmployeeFolders(accessToken, folderId, today);
     res.set('Cache-Control', 'no-store');
     res.json({ employees });
+  }));
+
+  app.get('/api/drive/contractor-validity', asyncRoute(async (req, res) => {
+    const accessToken = await getAccessToken();
+    const contractorFolderId = String(req.query.companyFolderId || '');
+    const today = String(req.query.today || '');
+    if (!contractorFolderId || contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId)) {
+      throw Object.assign(new Error('Empreiteira do Drive inválida.'), { status: 400, expose: true });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(today) || Number.isNaN(new Date(`${today}T12:00:00Z`).getTime())) {
+      throw Object.assign(new Error('Data de referência inválida.'), { status: 400, expose: true });
+    }
+    const { rows: [assignment] } = await pool.query(
+      'SELECT work_count,work_folders FROM google_drive_contractor_folders WHERE contractor_folder_id=$1', [contractorFolderId],
+    );
+    const workCount = Number(assignment?.work_count) || 1;
+    const workFolders = assignment?.work_folders || [];
+    const expectedRoots = workCount * 2;
+    const roots = [];
+    for (let index = 1; index <= workCount; index += 1) {
+      const work = workFolders.find((item) => Number(item.index) === index);
+      for (const status of ['active', 'inactive']) {
+        const folderId = work?.[`${status}FolderId`];
+        if (folderId) roots.push({ folderId, workIndex: index, status });
+      }
+    }
+    const summary = { configuredRoots: roots.length, expectedRoots, employees: 0, files: 0, valid: 0, invalid: 0, noDate: 0, failedRoots: 0, complete: true };
+    for (const root of roots) {
+      try {
+        const employees = await summarizeEmployeeFolders(accessToken, root.folderId, today);
+        for (const employee of employees) {
+          summary.employees += 1;
+          summary.files += employee.files;
+          summary.valid += employee.valid;
+          summary.invalid += employee.invalid;
+          summary.noDate += employee.noDate;
+          if (!employee.complete) summary.complete = false;
+        }
+      } catch {
+        summary.failedRoots += 1;
+        summary.complete = false;
+      }
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json(summary);
   }));
 
   app.get('/api/drive/contractors', asyncRoute(async (_req, res) => {
