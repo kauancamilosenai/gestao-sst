@@ -97,6 +97,30 @@ async function listChildFolders(accessToken, parentId) {
   return files.filter((file) => file.mimeType === DRIVE_FOLDER_MIME);
 }
 
+async function getDriveFile(accessToken, fileId) {
+  const response = await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent('id,name,mimeType,parents')}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  return response.json();
+}
+
+async function assertDriveDescendant(accessToken, folderId, contractorFolderId) {
+  if (!folderId || folderId.length > 300 || /[\r\n]/.test(folderId)) {
+    throw Object.assign(new Error('Selecione uma pasta válida do Drive.'), { status: 400, expose: true });
+  }
+  let current = await getDriveFile(accessToken, folderId);
+  if (current.mimeType !== DRIVE_FOLDER_MIME) {
+    throw Object.assign(new Error('O item selecionado não é uma pasta.'), { status: 400, expose: true });
+  }
+  if (current.id === contractorFolderId) return current;
+  for (let depth = 0; depth < 20; depth += 1) {
+    if ((current.parents || []).includes(contractorFolderId)) return current;
+    if (!current.parents?.length) break;
+    current = await getDriveFile(accessToken, current.parents[0]);
+  }
+  throw Object.assign(new Error('A pasta escolhida não pertence a esta empreiteira.'), { status: 400, expose: true });
+}
+
 export function registerGoogleDriveRoutes(app, asyncRoute) {
   // OAuth callback is intentionally handled before the app's session middleware:
   // Google returns here without our application cookie. A one-use state binds it
@@ -206,6 +230,45 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
 
     res.set('Cache-Control', 'no-store');
     res.json({ contractorRoot: parent, archive, active, archived });
+  }));
+
+  app.get('/api/drive/contractor-folders/:contractorFolderId', asyncRoute(async (req, res) => {
+    const contractorFolderId = String(req.params.contractorFolderId || '');
+    const { rows: [assignment] } = await pool.query(
+      `SELECT active_folder_id AS "activeFolderId", active_folder_name AS "activeFolderName",
+        inactive_folder_id AS "inactiveFolderId", inactive_folder_name AS "inactiveFolderName"
+       FROM google_drive_contractor_folders WHERE contractor_folder_id=$1`, [contractorFolderId],
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json(assignment || { activeFolderId: null, activeFolderName: null, inactiveFolderId: null, inactiveFolderName: null });
+  }));
+
+  app.put('/api/drive/contractor-folders/:contractorFolderId', asyncRoute(async (req, res) => {
+    if (!['admin', 'manager'].includes(req.user?.role)) {
+      return res.status(403).json({ error: 'Seu nível de acesso não permite configurar essas pastas.' });
+    }
+    const contractorFolderId = String(req.params.contractorFolderId || '');
+    if (!contractorFolderId || contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId)) {
+      throw Object.assign(new Error('Empreiteira do Drive inválida.'), { status: 400, expose: true });
+    }
+    const { type, folderId } = req.body || {};
+    if (!['active', 'inactive'].includes(type)) {
+      throw Object.assign(new Error('Escolha funcionários ativos ou desligados.'), { status: 400, expose: true });
+    }
+    const folder = folderId ? await assertDriveDescendant(await getAccessToken(), String(folderId), contractorFolderId) : null;
+    const columns = type === 'active'
+      ? ['active_folder_id', 'active_folder_name']
+      : ['inactive_folder_id', 'inactive_folder_name'];
+    const { rows: [assignment] } = await pool.query(
+      `INSERT INTO google_drive_contractor_folders(contractor_folder_id,${columns[0]},${columns[1]},updated_by_user_id,updated_at)
+       VALUES($1,$2,$3,$4,now()) ON CONFLICT(contractor_folder_id) DO UPDATE SET
+       ${columns[0]}=EXCLUDED.${columns[0]},${columns[1]}=EXCLUDED.${columns[1]},
+       updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+       RETURNING active_folder_id AS "activeFolderId",active_folder_name AS "activeFolderName",
+       inactive_folder_id AS "inactiveFolderId",inactive_folder_name AS "inactiveFolderName"`,
+      [contractorFolderId, folder?.id || null, folder?.name || null, req.user.id],
+    );
+    res.json(assignment);
   }));
 
   app.get('/api/drive/files/:id', asyncRoute(async (req, res) => {

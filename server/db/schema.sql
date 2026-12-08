@@ -105,6 +105,18 @@ CREATE TABLE IF NOT EXISTS google_drive_connection (
   connected_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
+  contractor_folder_id text PRIMARY KEY,
+  active_folder_id text,
+  active_folder_name text,
+  inactive_folder_id text,
+  inactive_folder_name text,
+  updated_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK ((active_folder_id IS NULL) = (active_folder_name IS NULL)),
+  CHECK ((inactive_folder_id IS NULL) = (inactive_folder_name IS NULL))
+);
+
 CREATE TABLE IF NOT EXISTS google_drive_oauth_states (
   state_hash text PRIMARY KEY,
   user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
