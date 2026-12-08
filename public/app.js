@@ -178,7 +178,12 @@ function companiesForTable() {
     driveFolderId: folder.id, driveFolderName: folder.name,
     driveParentFolderId: driveContractorFolders.contractorRoot?.id || '', driveArchive: false, driveOnly: true,
   }));
-  return [...data.companies, ...driveOnly];
+  const archivedDriveOnly = (driveContractorFolders.archived || []).filter((folder) => !matchedNames.has(companyNameKey(folder.name))).map((folder) => ({
+    id: `drive:${folder.id}`, name: folder.name, cnpj: '', status: 'inactive', createdByName: '',
+    driveFolderId: folder.id, driveFolderName: folder.name,
+    driveParentFolderId: driveContractorFolders.archive?.id || '', driveArchive: true, driveOnly: true,
+  }));
+  return [...data.companies, ...driveOnly, ...archivedDriveOnly];
 }
 const companyListStatus = (company) => company.driveFolderId ? (company.driveArchive ? 'inactive' : 'active') : company.status;
 const initials = (name = '') => name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] || '').join('').toUpperCase();
@@ -451,7 +456,7 @@ function renderCompanies() {
     && company.name.toLocaleLowerCase('pt-BR').includes(companyFilters.search.toLocaleLowerCase('pt-BR')))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   return `
-    <div class="page-lead"><div><p>Cadastros internos e pastas ativas do Drive aparecem juntos. Clique em “Ver pasta” para consultar os arquivos da empreiteira.</p>${driveContractorFoldersError ? `<small class="settings-note">Não foi possível carregar as pastas do caminho informado no Drive: ${escapeHtml(driveContractorFoldersError)}</small>` : ''}</div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-company-form">＋ Nova empreiteira</button>' : ''}</div>
+    <div class="page-lead"><div><p>Cadastros internos e pastas ativas ou encerradas do Drive aparecem juntos. Clique em “Ver pasta” para consultar os arquivos da empreiteira.</p>${driveContractorFoldersError ? `<small class="settings-note">Não foi possível carregar as pastas do caminho informado no Drive: ${escapeHtml(driveContractorFoldersError)}</small>` : ''}</div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-company-form">＋ Nova empreiteira</button>' : ''}</div>
     ${showCompanyForm && canManageRecords ? `<form class="inline-form surface" data-form="company"><label class="field">Nome da empreiteira<input name="name" required placeholder="Razão social ou nome" autofocus></label><label class="field">CNPJ <small>opcional</small><input name="cnpj" placeholder="00.000.000/0000-00"></label><button class="button button-primary">Salvar empreiteira</button></form>` : ''}
     <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="company-search" value="${escapeHtml(companyFilters.search)}" placeholder="Buscar empreiteira…"></label><span class="results-count">${filtered.length} empreiteiras</span></div>
     <div class="section-tabs company-status-tabs" role="group" aria-label="Filtrar empreiteiras por situação"><button type="button" class="${companyFilters.status === 'active' ? 'active' : ''}" data-action="company-status-filter" data-value="active" aria-pressed="${companyFilters.status === 'active'}">Ligadas (${activeCount})</button><button type="button" class="${companyFilters.status === 'inactive' ? 'active' : ''}" data-action="company-status-filter" data-value="inactive" aria-pressed="${companyFilters.status === 'inactive'}">Desligadas (${inactiveCount})</button></div>
