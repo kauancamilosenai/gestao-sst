@@ -120,6 +120,26 @@ CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
 );
 ALTER TABLE google_drive_contractor_folders ADD COLUMN IF NOT EXISTS work_count integer NOT NULL DEFAULT 1 CHECK (work_count BETWEEN 1 AND 4);
 ALTER TABLE google_drive_contractor_folders ADD COLUMN IF NOT EXISTS work_folders jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(work_folders) = 'array');
+UPDATE google_drive_contractor_folders
+SET work_folders=jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
+  'index',1,'folderId',contractor_folder_id,'folderName','Pasta da empreiteira',
+  'activeFolderId',active_folder_id,'activeFolderName',active_folder_name,
+  'inactiveFolderId',inactive_folder_id,'inactiveFolderName',inactive_folder_name
+)))
+WHERE work_count=1 AND work_folders='[]'::jsonb AND (active_folder_id IS NOT NULL OR inactive_folder_id IS NOT NULL);
+UPDATE google_drive_contractor_folders AS c
+SET work_folders=COALESCE((
+  SELECT jsonb_agg(CASE WHEN COALESCE((work->>'index')::integer,0)=1 THEN work || jsonb_strip_nulls(jsonb_build_object(
+    'folderId',CASE WHEN work?'folderId' THEN work->'folderId' ELSE to_jsonb(c.contractor_folder_id) END,
+    'folderName',CASE WHEN work?'folderName' THEN work->'folderName' ELSE to_jsonb('Pasta da empreiteira'::text) END,
+    'activeFolderId',CASE WHEN work?'activeFolderId' THEN work->'activeFolderId' ELSE to_jsonb(c.active_folder_id) END,
+    'activeFolderName',CASE WHEN work?'activeFolderName' THEN work->'activeFolderName' ELSE to_jsonb(c.active_folder_name) END,
+    'inactiveFolderId',CASE WHEN work?'inactiveFolderId' THEN work->'inactiveFolderId' ELSE to_jsonb(c.inactive_folder_id) END,
+    'inactiveFolderName',CASE WHEN work?'inactiveFolderName' THEN work->'inactiveFolderName' ELSE to_jsonb(c.inactive_folder_name) END
+  )) ELSE work END)
+  FROM jsonb_array_elements(c.work_folders) AS item(work)
+), '[]'::jsonb)
+WHERE work_count=1 AND work_folders<>'[]'::jsonb AND (active_folder_id IS NOT NULL OR inactive_folder_id IS NOT NULL);
 
 CREATE TABLE IF NOT EXISTS google_drive_oauth_states (
   state_hash text PRIMARY KEY,
