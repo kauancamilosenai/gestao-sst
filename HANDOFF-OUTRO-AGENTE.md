@@ -56,6 +56,7 @@ Compartilhados comigo → *ASSESSORIA EDS → **EMPRESAS DE ASSESSORIA → EMPRE
 
 - Na lista de uma pasta de funcionários ativos/desligados, cada subpasta de pessoa abre uma ficha individual (“Acesso completo”), inspirada na ficha de colaboradores manuais.
 - A ficha mostra nome, empreiteira, obra, estado ativo/desligado e pastas/arquivos. Os arquivos são visualizados por link quando disponível; as ações são somente leitura.
+- Na raiz da ficha, as linhas de cada pasta/tipo de documento mostram a data mais recente encontrada nos arquivos dentro da pasta e se está válida, inválida, sem data, em revisão ou com análise parcial. O resumo superior usa esses status.
 - Em nomes de arquivos, o sistema tenta reconhecer datas como 17.06.2024, 17/06/2024, 17-06-2024 e 2024-06-17. Também reconhece anos com dois dígitos (17 06 24, interpretados como 2024).
 - A data identificada é tratada como data de emissão; a validade é calculada em dois anos. Após a data limite, o documento é classificado como inválido.
 - A validade considera somente o arquivo com a data de emissão mais recente para cada tipo de documento inferido do nome. Versões anteriores do mesmo tipo aparecem como históricas na ficha e não afetam o resumo.
@@ -82,6 +83,7 @@ No arquivo server/src/google-drive.js:
 - GET /api/drive/contractors — descobre empreiteiras no caminho compartilhado.
 - GET /api/drive/contractor-folders e PUT /api/drive/contractor-folders — lê/salva quantidade de obras e seleção das pastas; gravação somente admin.
 - GET /api/drive/employee-folder-statuses — agrega validade das pastas de pessoa dentro da pasta de funcionários aberta.
+- GET /api/drive/folder-validity — recebe uma lista de IDs de pastas de tipos de documentos, percorre arquivos/subpastas e devolve a data mais recente e a validade para cada uma; aplica a mesma autorização de descendente da pasta liberada.
 - GET /api/drive/contractor-validity — agrega validade das pastas de funcionários ativos configuradas para as obras de uma empreiteira.
 - GET /api/drive/files/:id e GET /api/drive/search — consultas diretas/busca geral com restrição administrativa.
 

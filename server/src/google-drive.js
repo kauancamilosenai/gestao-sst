@@ -163,6 +163,46 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
   return employees;
 }
 
+async function summarizeDriveDocumentFolder(accessToken, folderId, today) {
+  const pending = [{ folderId, depth: 0 }];
+  const visited = new Set();
+  let latest = null;
+  let files = 0;
+  let noDateFiles = 0;
+  let complete = true;
+  while (pending.length) {
+    const batch = pending.splice(0, 6);
+    const results = await Promise.all(batch.map(async (folder) => ({
+      folder,
+      entries: await listAllDriveFiles(accessToken, `'${escapeDriveQuery(folder.folderId)}' in parents and trashed = false`),
+    })));
+    for (const { folder, entries } of results) {
+      if (visited.has(folder.folderId)) continue;
+      visited.add(folder.folderId);
+      for (const entry of entries) {
+        if (entry.mimeType === DRIVE_FOLDER_MIME) {
+          if (folder.depth >= 19 || visited.size + pending.length >= 2000) complete = false;
+          else pending.push({ folderId: entry.id, depth: folder.depth + 1 });
+          continue;
+        }
+        files += 1;
+        const dateDetails = driveFileDateDetails(entry.name);
+        if (!dateDetails) { noDateFiles += 1; continue; }
+        if (!latest || dateDetails.issueDate > latest.issueDate) latest = { ...dateDetails, name: entry.name };
+      }
+    }
+  }
+  return {
+    folderId, files, noDateFiles, complete,
+    latestDate: latest?.issueDate || null,
+    expiresOn: latest ? addTwoYears(latest.issueDate) : null,
+    status: latest
+      ? (noDateFiles ? 'review' : addTwoYears(latest.issueDate) < today ? 'expired' : 'valid')
+      : (files ? 'no-date' : 'empty'),
+    latestFileName: latest?.name || null,
+  };
+}
+
 async function getDriveFile(accessToken, fileId) {
   const response = await googleRequest(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent('id,name,mimeType,parents')}&supportsAllDrives=true`, {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -307,6 +347,29 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const employees = await summarizeEmployeeFolders(accessToken, folderId, today);
     res.set('Cache-Control', 'no-store');
     res.json({ employees });
+  }));
+
+  app.get('/api/drive/folder-validity', asyncRoute(async (req, res) => {
+    const accessToken = await getAccessToken();
+    const folderIds = [...new Set(String(req.query.folderIds || '').split(',').filter(Boolean))];
+    const allowedRootId = String(req.query.allowedRootId || '');
+    const today = String(req.query.today || '');
+    if (!folderIds.length || folderIds.length > 100 || folderIds.some((id) => id.length > 300 || /[\r\n]/.test(id))) {
+      throw Object.assign(new Error('Selecione de 1 a 100 pastas válidas para verificar.'), { status: 400, expose: true });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(today) || Number.isNaN(new Date(`${today}T12:00:00Z`).getTime())) {
+      throw Object.assign(new Error('Data de referência inválida.'), { status: 400, expose: true });
+    }
+    const summaries = [];
+    for (let offset = 0; offset < folderIds.length; offset += 6) {
+      const batch = folderIds.slice(offset, offset + 6);
+      summaries.push(...await Promise.all(batch.map(async (folderId) => {
+        await assertFolderReadableForUser(req.user, accessToken, folderId, allowedRootId);
+        return summarizeDriveDocumentFolder(accessToken, folderId, today);
+      })));
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json({ folders: summaries });
   }));
 
   app.get('/api/drive/contractor-validity', asyncRoute(async (req, res) => {
