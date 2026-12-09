@@ -639,6 +639,8 @@ function renderCompanyPage(company) {
 function renderDriveCompanyPage() {
   if (driveCompanyView.driveEmployee) return renderDriveEmployeePage();
   const needsFolderChoice = !driveCompanyView.viewingAssignmentType;
+  const workCount = Math.max(1, Number(driveCompanyView.assignments.workCount) || 1);
+  const showWorkSelection = workCount > 1 && needsFolderChoice;
   const folders = (driveCompanyView.entries || []).filter((entry) => entry.mimeType === 'application/vnd.google-apps.folder');
   const files = (driveCompanyView.entries || []).filter((entry) => entry.mimeType !== 'application/vnd.google-apps.folder');
   const employeeFolderView = Boolean(driveCompanyView.employeeListFolderId && driveCompanyView.folderId === driveCompanyView.employeeListFolderId);
@@ -664,9 +666,11 @@ function renderDriveCompanyPage() {
     return { label: 'Tudo válido', detail: `${status.valid} documento(s) válidos`, className: 'valid' };
   };
   return `<div class="record-page">
-    <div class="record-toolbar"><button class="text-button" data-action="drive-company-list-back">← ${driveCompanyView.returnPage === 'company-detail' ? 'Voltar para empreiteira' : 'Voltar para empreiteiras'}</button>${driveCompanyView.viewingAssignmentType && !driveCompanyView.folderTrail.length ? '<button class="text-button" data-action="drive-assigned-folders-back">← Pastas liberadas</button>' : ''}${driveCompanyView.viewingAssignmentType && driveCompanyView.folderTrail.length ? '<button class="button button-light" data-action="drive-company-back">← Voltar uma pasta</button>' : ''}${driveFolderLink(driveCompanyView.folderId, '↗ Abrir esta pasta no Drive', 'button button-light')}<span class="pill active">Drive · somente leitura</span></div>
+    <div class="record-toolbar"><button class="text-button" data-action="drive-company-list-back">← ${driveCompanyView.returnPage === 'company-detail' ? 'Voltar para empreiteira' : 'Voltar para empreiteiras'}</button>${driveCompanyView.viewingAssignmentType && !driveCompanyView.folderTrail.length && Number(driveCompanyView.assignments.workCount) > 1 ? '<button class="text-button" data-action="drive-assigned-folders-back">← Pastas liberadas</button>' : ''}${driveCompanyView.viewingAssignmentType && driveCompanyView.folderTrail.length ? '<button class="button button-light" data-action="drive-company-back">← Voltar uma pasta</button>' : ''}${driveFolderLink(driveCompanyView.folderId, '↗ Abrir esta pasta no Drive', 'button button-light')}<span class="pill active">Drive · somente leitura</span></div>
     <section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveCompanyView.companyName)}</span><div class="record-identity"><span class="eyebrow">EMPREITEIRA DO DRIVE</span><h2>${escapeHtml(driveCompanyView.companyName)}</h2><p>${escapeHtml(path || driveCompanyView.companyName)} · pasta compartilhada</p><small class="record-author">Dados exibidos para consulta. O Drive não será alterado.</small><span class="pill ${driveCompanyView.archived ? 'inactive' : 'active'}">${driveCompanyView.archived ? 'Desligada' : 'Ativa'}</span></div>${isAdmin ? '<button class="button button-primary drive-config-button" data-action="configure-drive-company">Configurar Empreiteira</button>' : ''}</section>
-    ${!employeeFolderView ? `<section class="surface record-section drive-folder-assignment"><div class="section-heading"><div><h2>Obras e pastas de funcionários (${driveCompanyView.assignments.workCount || 1})</h2><p>Consulte as pastas de funcionários selecionadas para cada obra.</p></div><span class="pill active">Somente consulta</span></div><div class="drive-assignment-grid">${workCards}</div></section>` : ''}
+    ${showWorkSelection && !employeeFolderView ? `<section class="surface record-section drive-folder-assignment"><div class="section-heading"><div><h2>Obras e pastas de funcionários (${workCount})</h2><p>Selecione uma obra e depois a pasta de funcionários para consultar.</p></div><span class="pill active">Somente consulta</span></div><div class="drive-assignment-grid">${workCards}</div></section>` : ''}
+    ${needsFolderChoice && workCount === 1 && driveCompanyView.assignmentsLoading ? '<section class="surface record-section"><div class="no-data"><strong>Carregando a única obra configurada…</strong></div></section>' : ''}
+    ${needsFolderChoice && workCount === 1 && !driveCompanyView.assignmentsLoading ? '<section class="surface record-section"><div class="no-data"><strong>A pasta desta obra ainda não foi configurada</strong><small>Um administrador precisa selecionar as pastas de funcionários.</small></div></section>' : ''}
     ${!needsFolderChoice ? `<div class="record-stat-grid"><article class="surface record-stat"><span>${employeeFolderView ? `COLABORADORES ${driveCompanyView.viewingEmployeeStatus === 'active' ? 'ATIVOS' : 'DESLIGADOS'}` : 'PASTAS NESTA ETAPA'}</span><strong>${folders.length}</strong></article><article class="surface record-stat"><span>ARQUIVOS NESTA PASTA</span><strong>${files.length}</strong></article><article class="surface record-stat"><span>${employeeFolderView ? 'OBRA' : 'ORIGEM'}</span><strong>${employeeFolderView ? escapeHtml(selectedWork?.folderName || `Obra ${driveCompanyView.viewingWorkIndex || ''}`) : 'Google Drive'}</strong></article></div>
     <section class="surface record-section"><div class="section-heading"><div><h2>${employeeFolderView ? 'Colaboradores' : 'Conteúdo da pasta selecionada'}</h2><p>${employeeFolderView ? 'Consulte os funcionários e abra suas pastas de documentos.' : 'Abra as pastas para continuar navegando ou visualize os arquivos disponíveis.'}</p></div></div>
       ${employeeFolderView ? `<div class="section-tabs"><button type="button" class="${driveCompanyView.viewingEmployeeStatus === 'active' ? 'active' : ''}" data-action="open-assigned-drive-folder" data-type="work-employee" data-index="${driveCompanyView.viewingWorkIndex}" data-status="active" ${!activeEmployeeFolderId ? 'disabled' : ''}>Ativos${driveCompanyView.viewingEmployeeStatus === 'active' ? ` (${folders.length})` : ''}</button><button type="button" class="${driveCompanyView.viewingEmployeeStatus === 'inactive' ? 'active' : ''}" data-action="open-assigned-drive-folder" data-type="work-employee" data-index="${driveCompanyView.viewingWorkIndex}" data-status="inactive" ${!inactiveEmployeeFolderId ? 'disabled' : ''}>Desligados${driveCompanyView.viewingEmployeeStatus === 'inactive' ? ` (${folders.length})` : ''}</button></div>` : ''}
@@ -1044,6 +1048,21 @@ async function loadDriveEmployeeFolderAssignments(contractorFolderId = driveComp
   }
   if (driveCompanyView.companyFolderId === contractorFolderId) {
     driveCompanyView.assignmentsLoading = false;
+    if (page === 'drive-company-detail' && !driveCompanyView.viewingAssignmentType && Number(driveCompanyView.assignments.workCount) === 1) {
+      const onlyWork = driveCompanyView.assignments.workFolders?.find((work) => Number(work.index) === 1);
+      if (onlyWork?.activeFolderId) {
+        openAssignedDriveEmployeeFolder('work-employee', 1, 'active');
+        return;
+      }
+      if (onlyWork?.inactiveFolderId) {
+        openAssignedDriveEmployeeFolder('work-employee', 1, 'inactive');
+        return;
+      }
+      if (onlyWork?.folderId) {
+        openAssignedDriveEmployeeFolder('work', 1);
+        return;
+      }
+    }
     render();
   }
 }
