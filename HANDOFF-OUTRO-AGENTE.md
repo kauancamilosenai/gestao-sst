@@ -57,12 +57,14 @@ Compartilhados comigo → *ASSESSORIA EDS → **EMPRESAS DE ASSESSORIA → EMPRE
 - Na lista de uma pasta de funcionários ativos/desligados, cada subpasta de pessoa abre uma ficha individual (“Acesso completo”), inspirada na ficha de colaboradores manuais.
 - A ficha mostra nome, empreiteira, obra, estado ativo/desligado e pastas/arquivos. Os arquivos são visualizados por link quando disponível; as ações são somente leitura.
 - Em nomes de arquivos, o sistema tenta reconhecer datas como 17.06.2024, 17/06/2024, 17-06-2024 e 2024-06-17. Também reconhece anos com dois dígitos (17 06 24, interpretados como 2024).
-- A data identificada é tratada como data de emissão; a validade é calculada em dois anos. Após a data limite, o documento é classificado como inválido. Nome sem data reconhecível fica como “Sem data”/“Revisar”, sem presunção de validade.
+- A data identificada é tratada como data de emissão; a validade é calculada em dois anos. Após a data limite, o documento é classificado como inválido.
+- A validade considera somente o arquivo com a data de emissão mais recente para cada tipo de documento inferido do nome. Versões anteriores do mesmo tipo aparecem como históricas na ficha e não afetam o resumo.
+- Nome sem data reconhecível fica como “Sem data”/“Revisar”, sem presunção de validade. Se todos os arquivos de um tipo não tiverem data, esse tipo fica para revisão.
 
 ### Validade na lista de empreiteiras
 
 - Na tabela Empreiteiras existe uma coluna “VALIDADE · FUNCIONÁRIOS ATIVOS”.
-- O backend consulta as pastas de funcionários ativos selecionadas em cada obra, percorre subpastas recursivamente e agrega arquivos/documentos. Ele ignora deliberadamente as pastas de funcionários desligados.
+- O backend consulta as pastas de funcionários ativos selecionadas em cada obra, percorre subpastas recursivamente e agrega apenas o arquivo com a data mais recente por tipo de documento inferido do nome. Ele ignora deliberadamente as pastas de funcionários desligados e versões anteriores.
 - A coluna mostra estados como “Tudo válido”, “Inválido”, “Revisar”, “Verificação parcial”, “Sem documentos”, “Não configurado”, “Verificando…” e falha de verificação, com contagens complementares.
 - Se faltar configuração de pasta ativa para alguma obra, não se deve dizer “Tudo válido”: o resultado é parcial.
 - A página pode analisar todas as empreiteiras. O navegador mantém até duas empreiteiras em processamento simultâneo; a varredura do servidor percorre até seis pastas simultaneamente. O botão global Atualizar dados recomeça a verificação.

@@ -210,7 +210,20 @@ function driveFileDateDetails(fileName = '') {
   const parsed = new Date(`${isoDate}T12:00:00`);
   if (Number.isNaN(parsed.getTime()) || parsed.getFullYear() !== Number(year) || parsed.getMonth() + 1 !== Number(month) || parsed.getDate() !== Number(day)) return null;
   const expiresOn = addYears(isoDate, 2);
-  return { issueDate: isoDate, expiresOn, status: expiresOn < todayISO() ? 'expired' : 'valid' };
+  const documentType = String(fileName).replace(match[0], ' ').replace(/\.[^.]+$/, '').replace(/[._\-]+/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase('pt-BR') || 'documento sem tipo';
+  return { issueDate: isoDate, expiresOn, status: expiresOn < todayISO() ? 'expired' : 'valid', documentType };
+}
+function latestDriveFileIds(files) {
+  const latest = new Map();
+  for (const file of files) {
+    const details = driveFileDateDetails(file.name);
+    const type = details?.documentType || String(file.name || '').replace(/\.[^.]+$/, '').replace(/[._\-]+/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase('pt-BR') || 'documento sem tipo';
+    const existing = latest.get(type);
+    if (!existing || (details?.issueDate && (!existing.issueDate || details.issueDate > existing.issueDate))) {
+      latest.set(type, { fileId: file.id, issueDate: details?.issueDate || null });
+    }
+  }
+  return new Set([...latest.values()].map((item) => item.fileId));
 }
 const creatorText = (name) => name ? `Adicionado por ${escapeHtml(name)}` : 'Autor não registrado (cadastro anterior)';
 const docsForEmployee = (id) => data.documents.filter((document) => document.employeeId === id).sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
@@ -371,7 +384,7 @@ function contractorDriveValidityView(company) {
     : { label: 'Não verificado', detail: 'Aguarda a consulta do Drive', className: 'inactive' };
   if (result.loading) return { label: 'Verificando…', detail: 'Lendo pastas e documentos', className: 'inactive' };
   if (result.error) return { label: 'Falha na verificação', detail: result.error, className: 'expiring' };
-  const details = `${result.valid} válido(s) · ${result.invalid} inválido(s) · ${result.noDate} sem data`;
+  const details = `${result.valid} válido(s) · ${result.invalid} inválido(s) · ${result.noDate} sem data (mais recentes por tipo)`;
   if (result.invalid) return { label: 'Inválido', detail: details, className: 'expired' };
   if (result.noDate) return { label: 'Revisar', detail: details, className: 'expiring' };
   if (!result.configuredRoots) return { label: 'Não configurado', detail: 'Pastas de funcionários não selecionadas', className: 'inactive' };
@@ -645,15 +658,17 @@ function renderDriveEmployeePage() {
   const files = (driveCompanyView.entries || []).filter((entry) => entry.mimeType !== 'application/vnd.google-apps.folder');
   const status = driveCompanyView.viewingEmployeeStatus === 'active' ? 'Ativo' : 'Desligado';
   const workName = driveCompanyView.assignments.workFolders?.find((work) => Number(work.index) === Number(driveCompanyView.viewingWorkIndex))?.folderName || `Obra ${driveCompanyView.viewingWorkIndex || ''}`;
-  const validity = files.map((file) => driveFileDateDetails(file.name)).filter(Boolean);
+  const latestFiles = latestDriveFileIds(files);
+  const latestDocuments = files.filter((file) => latestFiles.has(file.id));
+  const validity = latestDocuments.map((file) => driveFileDateDetails(file.name)).filter(Boolean);
   const validCount = validity.filter((item) => item.status === 'valid').length;
   const expiredCount = validity.filter((item) => item.status === 'expired').length;
-  const documentRows = [...folders.map((folder) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▰</span><span class="record-person-copy"><strong>${escapeHtml(folder.name || 'Pasta sem nome')}</strong><small>Pasta de documentos do Drive · somente consulta</small></span></div><div class="access-options"><button class="row-access-button full" data-action="drive-company-open-folder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name || 'Pasta')}">Abrir pasta</button></div></article>`), ...files.map((file) => { const date = driveFileDateDetails(file.name); return `<article class="record-person"><div class="record-person-main"><span class="avatar">▤</span><span class="record-person-copy"><strong>${escapeHtml(file.name || 'Arquivo sem nome')}</strong><small>${date ? `Data no nome: ${formatDate(date.issueDate)} · validade até ${formatDate(date.expiresOn)}` : 'Data não identificada no nome'}${file.modifiedTime ? ` · Atualizado ${escapeHtml(new Date(file.modifiedTime).toLocaleDateString('pt-BR'))}` : ''}</small></span><span class="pill ${date?.status || 'inactive'}">${date ? (date.status === 'expired' ? 'Inválido' : 'Válido') : 'Sem data'}</span></div><div class="access-options">${file.webViewLink ? `<a class="row-access-button full" href="${escapeHtml(file.webViewLink)}" target="_blank" rel="noopener noreferrer">Visualizar arquivo</a>` : '<span class="settings-note">Sem link disponível</span>'}</div></article>`; })].join('');
+  const documentRows = [...folders.map((folder) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▰</span><span class="record-person-copy"><strong>${escapeHtml(folder.name || 'Pasta sem nome')}</strong><small>Pasta de documentos do Drive · somente consulta</small></span></div><div class="access-options"><button class="row-access-button full" data-action="drive-company-open-folder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name || 'Pasta')}">Abrir pasta</button></div></article>`), ...files.map((file) => { const date = driveFileDateDetails(file.name); const isLatest = latestFiles.has(file.id); return `<article class="record-person"><div class="record-person-main"><span class="avatar">▤</span><span class="record-person-copy"><strong>${escapeHtml(file.name || 'Arquivo sem nome')}</strong><small>${!isLatest ? 'Versão anterior · fora da validação' : date ? `Data no nome: ${formatDate(date.issueDate)} · validade até ${formatDate(date.expiresOn)}` : 'Data não identificada no nome'}${file.modifiedTime ? ` · Atualizado ${escapeHtml(new Date(file.modifiedTime).toLocaleDateString('pt-BR'))}` : ''}</small></span><span class="pill ${!isLatest ? 'inactive' : date?.status || 'inactive'}">${!isLatest ? 'Anterior' : date ? (date.status === 'expired' ? 'Inválido' : 'Válido') : 'Sem data'}</span></div><div class="access-options">${file.webViewLink ? `<a class="row-access-button full" href="${escapeHtml(file.webViewLink)}" target="_blank" rel="noopener noreferrer">Visualizar arquivo</a>` : '<span class="settings-note">Sem link disponível</span>'}</div></article>`; })].join('');
   return `<div class="record-page">
     <div class="record-toolbar"><button class="text-button" data-action="drive-employee-back">← ${driveCompanyView.folderTrail.length > 1 ? 'Voltar uma pasta' : 'Voltar para colaboradores'}</button><span class="pill active">Drive · somente leitura</span></div>
     <section class="surface record-hero"><span class="avatar record-avatar">${initials(employee.name)}</span><div class="record-identity"><span class="eyebrow">COLABORADOR DO DRIVE</span><h2>${escapeHtml(employee.name)}</h2><p>${escapeHtml(driveCompanyView.companyName)} · ${escapeHtml(workName)}</p><small class="record-author">Pasta de funcionário compartilhada. O Drive não será alterado.</small><span class="pill ${driveCompanyView.viewingEmployeeStatus}">${status}</span></div></section>
-    <div class="record-facts surface"><div><span>EMPREITEIRA ATUAL</span><strong>${escapeHtml(driveCompanyView.companyName)}</strong></div><div><span>ATUAÇÃO NA OBRA</span><strong>${escapeHtml(workName)}</strong></div><div><span>STATUS</span><strong>${status}</strong></div><div><span>VALIDAÇÃO DOS ARQUIVOS NESTA PASTA</span><strong>${validCount} válidos · ${expiredCount} inválidos · ${files.length - validity.length} sem data</strong></div></div>
-    <section class="surface record-section"><div class="section-heading"><div><h2>Pastas de documentos</h2><p>A data no nome é considerada emissão; a validade é calculada para dois anos depois.</p></div>${driveCompanyView.folderTrail.length > 1 ? '<button class="button button-light" data-action="drive-company-back">← Voltar uma pasta</button>' : ''}</div>
+    <div class="record-facts surface"><div><span>EMPREITEIRA ATUAL</span><strong>${escapeHtml(driveCompanyView.companyName)}</strong></div><div><span>ATUAÇÃO NA OBRA</span><strong>${escapeHtml(workName)}</strong></div><div><span>STATUS</span><strong>${status}</strong></div><div><span>VALIDAÇÃO DOS DOCUMENTOS MAIS RECENTES</span><strong>${validCount} válidos · ${expiredCount} inválidos · ${latestDocuments.length - validity.length} sem data</strong></div></div>
+    <section class="surface record-section"><div class="section-heading"><div><h2>Pastas de documentos</h2><p>Para cada tipo de documento, a validade considera somente o arquivo com a data mais recente no nome.</p></div>${driveCompanyView.folderTrail.length > 1 ? '<button class="button button-light" data-action="drive-company-back">← Voltar uma pasta</button>' : ''}</div>
       ${driveCompanyView.loading ? '<div class="no-data"><strong>Carregando documentos do Drive…</strong></div>' : driveCompanyView.error ? `<div class="no-data"><strong>Não foi possível carregar os documentos</strong><small>${escapeHtml(driveCompanyView.error)}</small></div>` : `<div class="record-people">${documentRows || '<div class="no-data"><strong>Nenhum documento nesta pasta</strong></div>'}</div>`}
     </section>
   </div>`;

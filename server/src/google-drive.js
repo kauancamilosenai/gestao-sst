@@ -97,7 +97,7 @@ async function listChildFolders(accessToken, parentId) {
   return files.filter((file) => file.mimeType === DRIVE_FOLDER_MIME);
 }
 
-function driveFileIssueDate(name = '') {
+function driveFileDateDetails(name = '') {
   const match = String(name).match(/(?:^|[^\d])(\d{4})[.\/_\-\s](\d{1,2})[.\/_\-\s](\d{1,2})(?!\d)|(?:^|[^\d])(\d{1,2})[.\/_\-\s](\d{1,2})[.\/_\-\s](\d{2,4})(?!\d)/);
   if (!match) return null;
   let year; let month; let day;
@@ -105,8 +105,10 @@ function driveFileIssueDate(name = '') {
   else { [, , , , day, month, year] = match; if (year.length === 2) year = `20${year}`; }
   const issueDate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   const parsed = new Date(`${issueDate}T12:00:00Z`);
-  return Number.isNaN(parsed.getTime()) || parsed.getUTCFullYear() !== Number(year)
-    || parsed.getUTCMonth() + 1 !== Number(month) || parsed.getUTCDate() !== Number(day) ? null : issueDate;
+  if (Number.isNaN(parsed.getTime()) || parsed.getUTCFullYear() !== Number(year)
+    || parsed.getUTCMonth() + 1 !== Number(month) || parsed.getUTCDate() !== Number(day)) return null;
+  const documentType = String(name).replace(match[0], ' ').replace(/\.[^.]+$/, '').replace(/[._\-]+/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase('pt-BR');
+  return { issueDate, documentType: documentType || 'documento sem tipo' };
 }
 
 function addTwoYears(isoDate) {
@@ -117,9 +119,10 @@ function addTwoYears(isoDate) {
 
 async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today) {
   const employees = (await listChildFolders(accessToken, employeeRootFolderId)).map((folder) => ({
-    id: folder.id, name: folder.name, files: 0, valid: 0, invalid: 0, noDate: 0, complete: true,
+    id: folder.id, name: folder.name, files: 0, documents: 0, valid: 0, invalid: 0, noDate: 0, complete: true,
   }));
   const summaries = new Map(employees.map((employee) => [employee.id, employee]));
+  const documentsByEmployee = new Map(employees.map((employee) => [employee.id, new Map()]));
   let pending = employees.map((employee) => ({ folderId: employee.id, employeeId: employee.id, depth: 0 }));
   let visited = 0;
   while (pending.length) {
@@ -136,11 +139,25 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
           continue;
         }
         summary.files += 1;
-        const issueDate = driveFileIssueDate(entry.name);
-        if (!issueDate) summary.noDate += 1;
-        else if (addTwoYears(issueDate) < today) summary.invalid += 1;
-        else summary.valid += 1;
+        const dateDetails = driveFileDateDetails(entry.name);
+        const documentType = dateDetails?.documentType
+          || String(entry.name || '').replace(/\.[^.]+$/, '').replace(/[._\-]+/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase('pt-BR')
+          || 'documento sem tipo';
+        const candidates = documentsByEmployee.get(folder.employeeId).get(documentType) || [];
+        candidates.push({ name: entry.name, issueDate: dateDetails?.issueDate || null });
+        documentsByEmployee.get(folder.employeeId).set(documentType, candidates);
       }
+    }
+  }
+  for (const employee of employees) {
+    const documents = documentsByEmployee.get(employee.id);
+    employee.documents = documents.size;
+    for (const candidates of documents.values()) {
+      const dated = candidates.filter((candidate) => candidate.issueDate).sort((a, b) => b.issueDate.localeCompare(a.issueDate));
+      const latest = dated[0];
+      if (!latest) employee.noDate += 1;
+      else if (addTwoYears(latest.issueDate) < today) employee.invalid += 1;
+      else employee.valid += 1;
     }
   }
   return employees;
