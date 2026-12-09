@@ -119,7 +119,7 @@ function addTwoYears(isoDate) {
 
 async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today) {
   const employees = (await listChildFolders(accessToken, employeeRootFolderId)).map((folder) => ({
-    id: folder.id, name: folder.name, files: 0, documents: 0, valid: 0, invalid: 0, noDate: 0, complete: true,
+    id: folder.id, name: folder.name, files: 0, documents: 0, valid: 0, invalid: 0, noDate: 0, ignoredFolders: 0, complete: true,
   }));
   const summaries = new Map(employees.map((employee) => [employee.id, employee]));
   const documentsByEmployee = new Map(employees.map((employee) => [employee.id, new Map()]));
@@ -134,6 +134,10 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
       if (!summary) continue;
       for (const entry of entries) {
         if (entry.mimeType === DRIVE_FOLDER_MIME) {
+          if (folder.depth === 0 && !/^\d/.test(String(entry.name || ''))) {
+            summary.ignoredFolders += 1;
+            continue;
+          }
           if (folder.depth >= 19 || visited + pending.length >= 2000) summary.complete = false;
           else pending.push({ folderId: entry.id, employeeId: folder.employeeId, depth: folder.depth + 1 });
           continue;
@@ -164,6 +168,10 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
 }
 
 async function summarizeDriveDocumentFolder(accessToken, folderId, today) {
+  const selectedFolder = await getDriveFile(accessToken, folderId);
+  if (!/^\d/.test(String(selectedFolder.name || ''))) {
+    return { folderId, files: 0, noDateFiles: 0, complete: true, latestDate: null, expiresOn: null, status: 'ignored', latestFileName: null };
+  }
   const pending = [{ folderId, depth: 0 }];
   const visited = new Set();
   let latest = null;
@@ -394,7 +402,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       const folderId = work?.activeFolderId;
       if (folderId) roots.push({ folderId, workIndex: index, status: 'active' });
     }
-    const summary = { configuredRoots: roots.length, expectedRoots, employees: 0, files: 0, valid: 0, invalid: 0, noDate: 0, failedRoots: 0, complete: true };
+    const summary = { configuredRoots: roots.length, expectedRoots, employees: 0, files: 0, valid: 0, invalid: 0, noDate: 0, ignoredFolders: 0, failedRoots: 0, complete: true };
     for (const root of roots) {
       try {
         const employees = await summarizeEmployeeFolders(accessToken, root.folderId, today);
@@ -404,6 +412,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
           summary.valid += employee.valid;
           summary.invalid += employee.invalid;
           summary.noDate += employee.noDate;
+          summary.ignoredFolders += employee.ignoredFolders;
           if (!employee.complete) summary.complete = false;
         }
       } catch {

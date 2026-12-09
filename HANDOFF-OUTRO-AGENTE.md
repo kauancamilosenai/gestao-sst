@@ -57,6 +57,7 @@ Compartilhados comigo → *ASSESSORIA EDS → **EMPRESAS DE ASSESSORIA → EMPRE
 - Na lista de uma pasta de funcionários ativos/desligados, cada subpasta de pessoa abre uma ficha individual (“Acesso completo”), inspirada na ficha de colaboradores manuais.
 - A ficha mostra nome, empreiteira, obra, estado ativo/desligado e pastas/arquivos. Os arquivos são visualizados por link quando disponível; as ações são somente leitura.
 - Na raiz da ficha, as linhas de cada pasta/tipo de documento mostram a data mais recente encontrada nos arquivos dentro da pasta e se está válida, inválida, sem data, em revisão ou com análise parcial. O resumo superior usa esses status.
+- Regra de escopo: só validar pastas de tipo de documento cujo nome começa com um dígito de 0 a 9. Pastas com qualquer outro primeiro caractere recebem “Ignorado” e seus documentos não participam da validade, nem no resumo da empreiteira.
 - Em nomes de arquivos, o sistema tenta reconhecer datas como 17.06.2024, 17/06/2024, 17-06-2024 e 2024-06-17. Também reconhece anos com dois dígitos (17 06 24, interpretados como 2024).
 - A data identificada é tratada como data de emissão; a validade é calculada em dois anos. Após a data limite, o documento é classificado como inválido.
 - A validade considera somente o arquivo com a data de emissão mais recente para cada tipo de documento inferido do nome. Versões anteriores do mesmo tipo aparecem como históricas na ficha e não afetam o resumo.
@@ -122,6 +123,7 @@ No server/db/schema.sql:
 - A listagem comum de pasta usa listDriveFiles com pageSize=100 e a rota de navegação retorna uma página por vez. A função recursiva de validade usa listAllDriveFiles e pagina internamente. Se voltar a haver itens ausentes na navegação, implemente paginação também no endpoint/cliente de listagem.
 - As chamadas files.list atuais não passam explicitamente supportsAllDrives/includeItemsFromAllDrives. Se confirmar que os itens estão em um Shared Drive, investigue esses parâmetros e permissões.
 - A verificação recursiva tem limites defensivos de profundidade/quantidade e pode retornar “Verificação parcial”. Não transforme resultado parcial em sucesso.
+- Pastas de documentos sem nome começando por dígito devem permanecer excluídas das verificações; não basta ocultar o estado no frontend, o backend também aplica o filtro.
 - O parse de data depende do padrão do nome do arquivo. Confirme nomes reais antes de ampliar regex para evitar interpretar números de matrícula, versão ou CNPJ como datas.
 - A comparação é feita com a data atual informada pelo frontend. O backend deve continuar validando formatos de data e limitando a árvore para evitar consulta ilimitada.
 - OAuth está limitado a leitura; não introduza escopos de escrita ou upload/delete sem mudança explícita do requisito do usuário.
