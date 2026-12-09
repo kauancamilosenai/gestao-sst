@@ -404,6 +404,17 @@ function contractorDriveValidityView(company) {
   return { label: 'Tudo válido', detail: `${details} · ${result.employees} funcionário(s)`, className: 'valid' };
 }
 
+function refreshDriveContractorValidityCells() {
+  const visibleCompanies = new Map(companiesForTable().map((company) => [company.driveFolderId || '', company]));
+  document.querySelectorAll('[data-drive-validity-for]').forEach((cell) => {
+    if (!cell.dataset.driveValidityFor) return;
+    const company = visibleCompanies.get(cell.dataset.driveValidityFor);
+    if (!company) return;
+    const validity = contractorDriveValidityView(company);
+    cell.innerHTML = `<span class="pill ${validity.className}">${validity.label}</span><small class="record-author">${escapeHtml(validity.detail)}</small>`;
+  });
+}
+
 function startDriveContractorValidityScan() {
   if (driveContractorValidity.started || !driveContractorFolders.contractorRoot) return;
   const companies = [...new Map(companiesForTable().filter((company) => company.driveFolderId)
@@ -418,7 +429,7 @@ function startDriveContractorValidityScan() {
     while (cursor < companies.length && driveContractorValidity.generation === generation) {
       const company = companies[cursor++];
       driveContractorValidity.statuses[company.driveFolderId] = { loading: true };
-      if (page === 'companies') render();
+      if (page === 'companies') refreshDriveContractorValidityCells();
       try {
         const result = await apiRequest(`/drive/contractor-validity?companyFolderId=${encodeURIComponent(company.driveFolderId)}&today=${encodeURIComponent(todayISO())}`);
         if (driveContractorValidity.generation !== generation) return;
@@ -428,7 +439,7 @@ function startDriveContractorValidityScan() {
         driveContractorValidity.statuses[company.driveFolderId] = { error: error.message || 'Não foi possível conferir os documentos.' };
       }
       driveContractorValidity.checked += 1;
-      if (page === 'companies') render();
+      if (page === 'companies') refreshDriveContractorValidityCells();
     }
   };
   void Promise.all(Array.from({ length: Math.min(2, companies.length) }, worker));
@@ -564,7 +575,7 @@ function renderCompanies() {
           : '<span class="settings-note">Sem pasta vinculada</span>';
         const rowStatus = companyListStatus(company);
         const validity = contractorDriveValidityView(company);
-        return `<tr class="click-row" data-action="${rowAction}" data-id="${escapeHtml(rowId)}" data-value="${escapeHtml(company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}"><td><span class="company-avatar">${initials(company.name)}</span><strong>${escapeHtml(company.name)}</strong><small class="record-author">${author}</small></td><td>${escapeHtml(company.cnpj || '—')}</td><td>${company.driveOnly ? '—' : workers}</td><td><span class="pill ${rowStatus}">${statusText(rowStatus)}</span></td><td>${driveButton}</td><td><span class="pill ${validity.className}">${validity.label}</span><small class="record-author">${escapeHtml(validity.detail)}</small></td><td>${company.driveOnly ? '—' : `<button class="quick-view-button" data-action="quick-company" data-id="${escapeHtml(company.id)}" aria-label="Prévia rápida de ${escapeHtml(company.name)}" title="Prévia rápida">◫</button>`}</td></tr>`;
+        return `<tr class="click-row" data-action="${rowAction}" data-id="${escapeHtml(rowId)}" data-value="${escapeHtml(company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}"><td><span class="company-avatar">${initials(company.name)}</span><strong>${escapeHtml(company.name)}</strong><small class="record-author">${author}</small></td><td>${escapeHtml(company.cnpj || '—')}</td><td>${company.driveOnly ? '—' : workers}</td><td><span class="pill ${rowStatus}">${statusText(rowStatus)}</span></td><td>${driveButton}</td><td data-drive-validity-for="${escapeHtml(company.driveFolderId || '')}"><span class="pill ${validity.className}">${validity.label}</span><small class="record-author">${escapeHtml(validity.detail)}</small></td><td>${company.driveOnly ? '—' : `<button class="quick-view-button" data-action="quick-company" data-id="${escapeHtml(company.id)}" aria-label="Prévia rápida de ${escapeHtml(company.name)}" title="Prévia rápida">◫</button>`}</td></tr>`;
       }).join('') || `<tr><td colspan="7"><div class="no-data"><strong>Nenhuma empreiteira encontrada</strong><small>Ajuste a busca ou cadastre uma nova.</small></div></td></tr>`}
     </tbody></table></div>`;
 }
