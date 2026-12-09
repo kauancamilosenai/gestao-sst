@@ -520,6 +520,51 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     res.json({ assignments: rows, employees, errors });
   }));
 
+  app.get('/api/drive/employee-directory-validity', asyncRoute(async (req, res) => {
+    const companyFolderIds = [...new Set(String(req.query.companyFolderIds || '').split(',').filter(Boolean))];
+    if (companyFolderIds.length > 100 || companyFolderIds.some((id) => id.length > 300 || /[\r\n]/.test(id))) {
+      throw Object.assign(new Error('A lista de empreiteiras é inválida.'), { status: 400, expose: true });
+    }
+    if (!companyFolderIds.length) return res.json({ roots: [], errors: [] });
+    const today = String(req.query.today || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(today) || Number.isNaN(new Date(`${today}T12:00:00Z`).getTime())) {
+      throw Object.assign(new Error('Data de referência inválida.'), { status: 400, expose: true });
+    }
+    const accessToken = await getAccessToken();
+    const { rows } = await pool.query(
+      `SELECT contractor_folder_id AS "companyFolderId", work_count AS "workCount", work_folders AS "workFolders"
+       FROM google_drive_contractor_folders WHERE contractor_folder_id=ANY($1::text[])`, [companyFolderIds],
+    );
+    const roots = rows.flatMap((assignment) => (assignment.workFolders || [])
+      .filter((work) => Number(work.index) <= Number(assignment.workCount))
+      .flatMap((work) => [['active', work.activeFolderId], ['inactive', work.inactiveFolderId]]
+        .filter(([, folderId]) => folderId)
+        .map(([employeeStatus, folderId]) => ({
+          companyFolderId: assignment.companyFolderId,
+          workIndex: Number(work.index),
+          employeeRootFolderId: folderId,
+          employeeStatus,
+        }))));
+    const summaries = [];
+    const errors = [];
+    for (let offset = 0; offset < roots.length; offset += 2) {
+      const results = await Promise.all(roots.slice(offset, offset + 2).map(async (root) => {
+        try {
+          await assertFolderReadableForUser(req.user, accessToken, root.employeeRootFolderId, root.employeeRootFolderId);
+          return { root, employees: await summarizeEmployeeFolders(accessToken, root.employeeRootFolderId, today) };
+        } catch (error) {
+          return { root, error: error.message || 'Não foi possível validar esta pasta.' };
+        }
+      }));
+      for (const result of results) {
+        if (result.error) errors.push({ ...result.root, message: result.error });
+        else summaries.push({ ...result.root, employees: result.employees });
+      }
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json({ roots: summaries, errors });
+  }));
+
   app.put('/api/drive/contractor-folders', asyncRoute(async (req, res) => {
     if (req.user?.role !== 'admin') {
       return res.status(403).json({ error: 'Somente administradores podem configurar essas pastas.' });

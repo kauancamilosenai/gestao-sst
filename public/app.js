@@ -111,7 +111,7 @@ let remoteDataLoadError = '';
 let driveContractorFolders = { active: [], archived: [], contractorRoot: null, archive: null };
 let driveContractorFoldersError = '';
 let driveConnected = false;
-let driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', generation: 0 };
+let driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityErrors: [], generation: 0 };
 let driveContractorValidity = { statuses: {}, started: false, checked: 0, total: 0, generation: 0 };
 let driveCompanyView = { companyFolderId: '', companyName: '', parentFolderId: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', assignments: { workCount: 1, workFolders: [] }, assignmentsLoading: false, permittedFolderRootId: '', viewingAssignmentType: '', employeeFolderStatuses: {}, employeeFolderStatusesLoading: false, documentFolderStatuses: {}, documentFolderStatusesLoading: false, returnPage: 'companies', returnRecord: null };
 const driveQuickPreviewCache = new Map();
@@ -236,6 +236,40 @@ async function loadDriveEmployeeDirectory() {
       driveEmployeeDirectory.loading = false;
       driveEmployeeDirectory.loaded = true;
       if (page === 'employees') render();
+      if (!driveEmployeeDirectory.error && driveEmployeeDirectory.employees.length) void loadDriveEmployeeDirectoryValidity(generation);
+    }
+  }
+}
+
+async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDirectory.generation) {
+  if (driveEmployeeDirectory.validityLoading || driveEmployeeDirectory.validityLoaded || !driveEmployeeDirectory.loaded || !driveConnected) return;
+  driveEmployeeDirectory.validityLoading = true;
+  driveEmployeeDirectory.validityErrors = [];
+  if (page === 'employees') render();
+  try {
+    const ids = [...new Set(companiesForTable().filter((company) => company.driveFolderId).map((company) => company.driveFolderId))];
+    const results = [];
+    for (let offset = 0; offset < ids.length; offset += 100) {
+      results.push(await apiRequest(`/drive/employee-directory-validity?companyFolderIds=${encodeURIComponent(ids.slice(offset, offset + 100).join(','))}&today=${encodeURIComponent(todayISO())}`));
+      if (generation !== driveEmployeeDirectory.generation) return;
+    }
+    const statuses = {};
+    const directoryKeys = new Map(driveEmployeeDirectory.employees.map((employee) => [`${employee.employeeRootFolderId}::${employee.id}`, employee.directoryKey]));
+    for (const root of results.flatMap((result) => result.roots || [])) {
+      for (const employee of root.employees || []) {
+        const key = directoryKeys.get(`${root.employeeRootFolderId}::${employee.id}`);
+        if (key) statuses[key] = employee;
+      }
+    }
+    driveEmployeeDirectory.validityByEmployee = statuses;
+    driveEmployeeDirectory.validityErrors = results.flatMap((result) => result.errors || []);
+  } catch (error) {
+    if (generation === driveEmployeeDirectory.generation) driveEmployeeDirectory.validityErrors = [{ message: error.message || 'Não foi possível verificar a documentação.' }];
+  } finally {
+    if (generation === driveEmployeeDirectory.generation) {
+      driveEmployeeDirectory.validityLoading = false;
+      driveEmployeeDirectory.validityLoaded = true;
+      if (page === 'employees') render();
     }
   }
 }
@@ -284,6 +318,20 @@ const employeeCounts = (employee) => {
   const docs = docsForEmployee(employee.id);
   return { total: docs.length, expired: docs.filter((item) => expiryStatus(item) === 'expired').length, expiring: docs.filter((item) => expiryStatus(item) === 'expiring').length };
 };
+function internalEmployeeValidity(employee) {
+  const latestByType = new Map();
+  for (const document of docsForEmployee(employee.id)) {
+    const current = latestByType.get(document.type);
+    if (!current || document.issueDate > current.issueDate) latestByType.set(document.type, document);
+  }
+  const latest = [...latestByType.values()];
+  if (!latest.length) return { label: 'Sem documentos', className: 'inactive', detail: 'Nenhum documento cadastrado' };
+  const expired = latest.filter((document) => expiryStatus(document) === 'expired').length;
+  const expiring = latest.filter((document) => expiryStatus(document) === 'expiring').length;
+  if (expired) return { label: 'Inválido', className: 'expired', detail: `${expired} documento(s) vencido(s)` };
+  if (expiring) return { label: 'A vencer', className: 'expiring', detail: `${expiring} documento(s) próximo(s) do vencimento` };
+  return { label: 'Válido', className: 'valid', detail: 'Documentos mais recentes dentro do prazo' };
+}
 
 function persist() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ notifications: data.notifications })); }
@@ -348,7 +396,7 @@ async function loadRemoteData() {
     driveContractorFolders = { active: [], archived: [], contractorRoot: null, archive: null };
     driveContractorFoldersError = '';
     driveConnected = false;
-    driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', generation: driveEmployeeDirectory.generation + 1 };
+    driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityErrors: [], generation: driveEmployeeDirectory.generation + 1 };
     try {
       const driveStatus = await apiRequest('/drive/status');
       driveConnected = Boolean(driveStatus.connected);
@@ -652,21 +700,37 @@ function renderEmployees() {
     ...manualEmployees.map((employee) => ({ ...employee, source: 'internal' })),
     ...driveEmployees.map((employee) => ({ ...employee, fullName: employee.name, source: 'drive' })),
   ].sort((a, b) => a.fullName.localeCompare(b.fullName, 'pt-BR'));
+  const driveValidity = (employee) => {
+    if (driveEmployeeDirectory.validityLoading || (!driveEmployeeDirectory.validityLoaded && driveConnected)) return { label: 'Verificando…', className: 'inactive', detail: 'Analisando a documentação' };
+    const result = driveEmployeeDirectory.validityByEmployee[employee.directoryKey];
+    if (!result) return { label: 'Não verificado', className: 'inactive', detail: 'Não foi possível verificar esta pasta' };
+    if (!result.complete) return { label: 'Parcial', className: 'expiring', detail: 'A análise não percorreu todas as pastas' };
+    if (result.invalid) return { label: 'Inválido', className: 'expired', detail: `${result.invalid} tipo(s) inválido(s)` };
+    if (result.noDate) return result.valid ? { label: 'Revisar', className: 'expiring', detail: `${result.noDate} tipo(s) sem data` } : { label: 'Sem data', className: 'expiring', detail: 'Nenhuma data encontrada nos documentos' };
+    if (result.valid) return { label: 'Válido', className: 'valid', detail: `${result.valid} tipo(s) válido(s)` };
+    if (result.ignoredFolders) return { label: 'Ignorado', className: 'inactive', detail: 'Somente pastas fora da análise' };
+    return { label: 'Sem documentos', className: 'inactive', detail: 'Nenhum documento encontrado' };
+  };
   const loadingNotice = driveEmployeeDirectory.loading || (!driveEmployeeDirectory.loaded && driveConnected) ? '<p class="settings-note">Carregando colaboradores das pastas configuradas no Drive…</p>' : '';
   const errorNotice = driveEmployeeDirectory.error ? `<p class="settings-note">Não foi possível carregar os colaboradores do Drive: ${escapeHtml(driveEmployeeDirectory.error)}</p>` : '';
   const rootErrorsNotice = driveEmployeeDirectory.errors.length ? `<p class="settings-note">${driveEmployeeDirectory.errors.length} pasta(s) configurada(s) não puderam ser lidas. Verifique o acesso ou a seleção dessas pastas.</p>` : '';
+  const validityNotice = driveEmployeeDirectory.validityLoading ? '<p class="settings-note">Verificando a validade da documentação dos colaboradores do Drive…</p>' : driveEmployeeDirectory.validityErrors.length ? `<p class="settings-note">Não foi possível validar ${driveEmployeeDirectory.validityErrors.length} pasta(s) de funcionários do Drive.</p>` : '';
   const filterNotice = employeeFilters.documentState ? '<p class="settings-note">O filtro de documentos considera os cadastros internos; os colaboradores do Drive aparecem quando esse filtro está em “Todos os documentos”.</p>' : '';
   return `
     <div class="page-lead"><div><p>Cadastros internos e colaboradores das pastas configuradas no Drive. Itens do Drive são somente para consulta.</p></div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-employee-form">＋ Novo colaborador</button>' : ''}</div>
     ${showEmployeeForm && canManageRecords ? renderEmployeeForm() : ''}
-    ${loadingNotice}${errorNotice}${rootErrorsNotice}${filterNotice}
+    ${loadingNotice}${errorNotice}${rootErrorsNotice}${validityNotice}${filterNotice}
     <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="employee-search" value="${escapeHtml(employeeFilters.search)}" placeholder="Nome ou empreiteira…"></label><select data-filter="employee-company"><option value="">Todas as empreiteiras</option>${companiesForTable().map((company) => `<option value="${company.id}" ${employeeFilters.companyId === company.id ? 'selected' : ''}>${escapeHtml(company.name)}</option>`).join('')}</select><select data-filter="employee-status"><option value="">Ativos e desligados</option><option value="active" ${employeeFilters.status === 'active' ? 'selected' : ''}>Ativos</option><option value="inactive" ${employeeFilters.status === 'inactive' ? 'selected' : ''}>Desligados</option></select><select data-filter="employee-docs"><option value="">Todos os documentos</option><option value="expired" ${employeeFilters.documentState === 'expired' ? 'selected' : ''}>Com documento vencido</option><option value="expiring" ${employeeFilters.documentState === 'expiring' ? 'selected' : ''}>Perto do vencimento</option><option value="missing" ${employeeFilters.documentState === 'missing' ? 'selected' : ''}>Sem documentos</option></select><span class="results-count">${filtered.length} colaboradores</span></div>
-    <div class="surface table-wrap"><table><thead><tr><th>COLABORADOR</th><th>EMPREITEIRA</th><th>ATUAÇÃO</th><th>DOCUMENTOS</th><th>SITUAÇÃO</th><th>ACESSO</th></tr></thead><tbody>
+    <div class="surface table-wrap"><table><thead><tr><th>COLABORADOR</th><th>EMPREITEIRA</th><th>ATUAÇÃO</th><th>DOCUMENTOS</th><th>VALIDAÇÃO</th><th>SITUAÇÃO</th><th>ACESSO</th></tr></thead><tbody>
       ${filtered.map((employee) => {
-        if (employee.source === 'drive') return `<tr><td><span class="avatar person-avatar">${initials(employee.fullName)}</span><strong>${escapeHtml(employee.fullName)}</strong><small class="record-author">Pasta do Drive · somente consulta</small></td><td>${escapeHtml(employee.companyName)}</td><td>${escapeHtml(employee.workName || `Obra ${employee.workIndex}`)}</td><td><span class="doc-count">Drive</span></td><td><span class="pill ${employee.status}">${employee.status === 'active' ? 'Ativo' : 'Desligado'}</span></td><td><div class="access-options"><button class="row-access-button quick" data-action="quick-drive-directory-employee" data-key="${escapeHtml(employee.directoryKey)}">Acesso rápido</button><button class="row-access-button full" data-action="open-drive-directory-employee" data-key="${escapeHtml(employee.directoryKey)}">Acesso completo</button></div></td></tr>`;
+        if (employee.source === 'drive') {
+          const validity = driveValidity(employee);
+          return `<tr><td><span class="avatar person-avatar">${initials(employee.fullName)}</span><strong>${escapeHtml(employee.fullName)}</strong><small class="record-author">Pasta do Drive · somente consulta</small></td><td>${escapeHtml(employee.companyName)}</td><td>${escapeHtml(employee.workName || `Obra ${employee.workIndex}`)}</td><td><span class="doc-count">Drive</span></td><td><span class="pill ${validity.className}" title="${escapeHtml(validity.detail)}">${validity.label}</span></td><td><span class="pill ${employee.status}">${employee.status === 'active' ? 'Ativo' : 'Desligado'}</span></td><td><div class="access-options"><button class="row-access-button quick" data-action="quick-drive-directory-employee" data-key="${escapeHtml(employee.directoryKey)}">Acesso rápido</button><button class="row-access-button full" data-action="open-drive-directory-employee" data-key="${escapeHtml(employee.directoryKey)}">Acesso completo</button></div></td></tr>`;
+        }
         const counts = employeeCounts(employee);
-        return `<tr><td><span class="avatar person-avatar">${initials(employee.fullName)}</span><strong>${escapeHtml(employee.fullName)}</strong><small class="record-author">${creatorText(employee.createdByName)}</small></td><td>${escapeHtml(companyName(employee.companyId))}</td><td>${escapeHtml(employee.jobTitle || '—')}</td><td><span class="doc-count">${counts.total} docs</span>${counts.expired ? `<span class="tiny-alert">${counts.expired} vencido(s)</span>` : ''}</td><td><span class="pill ${employee.status}">${employee.status === 'active' ? 'Ativo' : 'Desligado'}</span></td><td><div class="access-options"><button class="row-access-button quick" data-action="quick-employee" data-id="${employee.id}">Acesso rápido</button><button class="row-access-button full" data-action="view-employee" data-id="${employee.id}">Acesso completo</button></div></td></tr>`;
-      }).join('') || `<tr><td colspan="6"><div class="no-data"><strong>Nenhum colaborador encontrado</strong><small>Ajuste os filtros ou cadastre um colaborador.</small></div></td></tr>`}
+        const validity = internalEmployeeValidity(employee);
+        return `<tr><td><span class="avatar person-avatar">${initials(employee.fullName)}</span><strong>${escapeHtml(employee.fullName)}</strong><small class="record-author">${creatorText(employee.createdByName)}</small></td><td>${escapeHtml(companyName(employee.companyId))}</td><td>${escapeHtml(employee.jobTitle || '—')}</td><td><span class="doc-count">${counts.total} docs</span>${counts.expired ? `<span class="tiny-alert">${counts.expired} vencido(s)</span>` : ''}</td><td><span class="pill ${validity.className}" title="${escapeHtml(validity.detail)}">${validity.label}</span></td><td><span class="pill ${employee.status}">${employee.status === 'active' ? 'Ativo' : 'Desligado'}</span></td><td><div class="access-options"><button class="row-access-button quick" data-action="quick-employee" data-id="${employee.id}">Acesso rápido</button><button class="row-access-button full" data-action="view-employee" data-id="${employee.id}">Acesso completo</button></div></td></tr>`;
+      }).join('') || `<tr><td colspan="7"><div class="no-data"><strong>Nenhum colaborador encontrado</strong><small>Ajuste os filtros ou cadastre um colaborador.</small></div></td></tr>`}
     </tbody></table></div>`;
 }
 
@@ -1394,7 +1458,7 @@ function prepareDriveDirectoryEmployee(worker) {
 
 function invalidateDriveEmployeeDirectory() {
   driveEmployeeDirectory.generation += 1;
-  driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', generation: driveEmployeeDirectory.generation };
+  driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityErrors: [], generation: driveEmployeeDirectory.generation };
   if (page === 'employees') render();
 }
 
