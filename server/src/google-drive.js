@@ -124,7 +124,8 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
   }));
   const summaries = new Map(employees.map((employee) => [employee.id, employee]));
   const documentsByEmployee = new Map(employees.map((employee) => [employee.id, new Map()]));
-  let pending = employees.map((employee) => ({ folderId: employee.id, employeeId: employee.id, depth: 0, registrationFolder: false }));
+  const documentFoldersByEmployee = new Map(employees.map((employee) => [employee.id, new Map()]));
+  let pending = employees.map((employee) => ({ folderId: employee.id, employeeId: employee.id, depth: 0, registrationFolder: false, documentFolderId: null }));
   let visited = 0;
   while (pending.length) {
     const batch = pending.splice(0, 6);
@@ -141,11 +142,17 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
           }
           const registrationFolder = folder.depth === 0 && isExactlyOneNumberedFolder(entry.name);
           if (registrationFolder) summary.registrationFolderFound = true;
+          const documentFolderId = folder.depth === 0 ? entry.id : folder.documentFolderId;
+          if (folder.depth === 0) documentFoldersByEmployee.get(folder.employeeId).set(entry.id, { registrationFolder, files: 0 });
           if (folder.depth >= 19 || visited + pending.length >= 2000) summary.complete = false;
-          else pending.push({ folderId: entry.id, employeeId: folder.employeeId, depth: folder.depth + 1, registrationFolder: folder.registrationFolder || registrationFolder });
+          else pending.push({ folderId: entry.id, employeeId: folder.employeeId, depth: folder.depth + 1, registrationFolder: folder.registrationFolder || registrationFolder, documentFolderId });
           continue;
         }
         summary.files += 1;
+        if (folder.documentFolderId) {
+          const documentFolder = documentFoldersByEmployee.get(folder.employeeId).get(folder.documentFolderId);
+          if (documentFolder) documentFolder.files += 1;
+        }
         if (folder.registrationFolder) {
           summary.registrationFiles += 1;
           continue;
@@ -162,7 +169,11 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
   }
   for (const employee of employees) {
     const documents = documentsByEmployee.get(employee.id);
-    employee.documents = documents.size + (employee.registrationFolderFound ? 1 : 0);
+    const documentFolders = [...documentFoldersByEmployee.get(employee.id).values()];
+    const emptyRequiredFolders = employee.complete ? documentFolders.filter((folder) => !folder.registrationFolder && !folder.files).length : 0;
+    employee.documents = documents.size + (employee.registrationFolderFound ? 1 : 0) + emptyRequiredFolders;
+    employee.emptyFolders = emptyRequiredFolders;
+    employee.invalid += emptyRequiredFolders;
     if (employee.registrationFolderFound) {
       if (employee.registrationFiles) employee.valid += 1;
       else if (employee.complete) employee.invalid += 1;
