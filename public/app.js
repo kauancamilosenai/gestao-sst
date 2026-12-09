@@ -635,10 +635,11 @@ function renderDriveCompanyPage() {
     if (driveCompanyView.employeeFolderStatusesLoading) return { label: 'Verificando…', detail: 'Analisando documentos nas subpastas', className: 'inactive' };
     if (!status) return { label: 'Não verificado', detail: 'Não foi possível verificar os documentos', className: 'inactive' };
     if (!status.complete) return { label: 'Incompleto', detail: 'A pasta tem muitos níveis ou itens para concluir a verificação', className: 'expiring' };
+    if (status.invalid) return { label: 'Inválido', detail: `${status.invalid} tipo(s) inválido(s)`, className: 'expired' };
+    if (status.noDate) return { label: 'Revisar', detail: `${status.noDate} tipo(s) sem data`, className: 'expiring' };
     if (!status.files && status.ignoredFolders) return { label: 'Ignorado', detail: `${status.ignoredFolders} pasta(s) não numérica(s) fora da análise`, className: 'inactive' };
     if (!status.files) return { label: 'Sem documentos', detail: 'Nenhum arquivo encontrado nas subpastas', className: 'inactive' };
-    if (status.invalid) return { label: 'Inválido', detail: `${status.invalid} inválido(s) · ${status.valid} válido(s) · ${status.noDate} sem data`, className: 'expired' };
-    if (status.noDate) return { label: 'Revisar', detail: `${status.noDate} sem data · ${status.valid} válido(s)`, className: 'expiring' };
+    if (status.valid) return { label: 'Tudo válido', detail: `${status.valid} tipo(s) válido(s)`, className: 'valid' };
     return { label: 'Tudo válido', detail: `${status.valid} documento(s) válidos`, className: 'valid' };
   };
   return `<div class="record-page">
@@ -667,6 +668,9 @@ function renderDriveEmployeePage() {
     const result = driveCompanyView.documentFolderStatuses?.[folderId];
     if (!result) return { label: 'Não verificado', detail: 'Não foi possível verificar esta pasta', className: 'expiring' };
     if (!result.complete) return { label: 'Parcial', date: result.latestDate ? formatDate(result.latestDate) : '', detail: 'A análise não percorreu todas as subpastas', className: 'expiring' };
+    if (result.rule === 'presence') return result.status === 'valid'
+      ? { label: 'Válido', detail: `${result.files} arquivo(s) encontrado(s); data não exigida`, className: 'valid' }
+      : { label: 'Inválido', detail: 'Pasta vazia; é necessário ao menos um arquivo', className: 'expired' };
     if (result.status === 'valid') return { label: 'Válido', date: formatDate(result.latestDate), detail: `Válida até ${formatDate(result.expiresOn)}`, className: 'valid' };
     if (result.status === 'expired') return { label: 'Inválido', date: formatDate(result.latestDate), detail: `Venceu em ${formatDate(result.expiresOn)}`, className: 'expired' };
     if (result.status === 'review') return { label: 'Revisar', date: formatDate(result.latestDate), detail: `${result.noDateFiles} arquivo(s) sem data`, className: 'expiring' };

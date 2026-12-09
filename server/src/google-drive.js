@@ -78,6 +78,7 @@ async function listAllDriveFiles(accessToken, query) {
 
 const escapeDriveQuery = (value) => String(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'");
 const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
+const isExactlyOneNumberedFolder = (name = '') => /^1(?:[.\-_\s)º°]|$)/.test(String(name));
 
 async function findDriveFolder(accessToken, name, parentId = null) {
   const query = parentId
@@ -119,11 +120,11 @@ function addTwoYears(isoDate) {
 
 async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today) {
   const employees = (await listChildFolders(accessToken, employeeRootFolderId)).map((folder) => ({
-    id: folder.id, name: folder.name, files: 0, documents: 0, valid: 0, invalid: 0, noDate: 0, ignoredFolders: 0, complete: true,
+    id: folder.id, name: folder.name, files: 0, documents: 0, valid: 0, invalid: 0, noDate: 0, ignoredFolders: 0, registrationFolderFound: false, registrationFiles: 0, complete: true,
   }));
   const summaries = new Map(employees.map((employee) => [employee.id, employee]));
   const documentsByEmployee = new Map(employees.map((employee) => [employee.id, new Map()]));
-  let pending = employees.map((employee) => ({ folderId: employee.id, employeeId: employee.id, depth: 0 }));
+  let pending = employees.map((employee) => ({ folderId: employee.id, employeeId: employee.id, depth: 0, registrationFolder: false }));
   let visited = 0;
   while (pending.length) {
     const batch = pending.splice(0, 6);
@@ -138,11 +139,17 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
             summary.ignoredFolders += 1;
             continue;
           }
+          const registrationFolder = folder.depth === 0 && isExactlyOneNumberedFolder(entry.name);
+          if (registrationFolder) summary.registrationFolderFound = true;
           if (folder.depth >= 19 || visited + pending.length >= 2000) summary.complete = false;
-          else pending.push({ folderId: entry.id, employeeId: folder.employeeId, depth: folder.depth + 1 });
+          else pending.push({ folderId: entry.id, employeeId: folder.employeeId, depth: folder.depth + 1, registrationFolder: folder.registrationFolder || registrationFolder });
           continue;
         }
         summary.files += 1;
+        if (folder.registrationFolder) {
+          summary.registrationFiles += 1;
+          continue;
+        }
         const dateDetails = driveFileDateDetails(entry.name);
         const documentType = dateDetails?.documentType
           || String(entry.name || '').replace(/\.[^.]+$/, '').replace(/[._\-]+/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase('pt-BR')
@@ -155,7 +162,11 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
   }
   for (const employee of employees) {
     const documents = documentsByEmployee.get(employee.id);
-    employee.documents = documents.size;
+    employee.documents = documents.size + (employee.registrationFolderFound ? 1 : 0);
+    if (employee.registrationFolderFound) {
+      if (employee.registrationFiles) employee.valid += 1;
+      else if (employee.complete) employee.invalid += 1;
+    }
     for (const candidates of documents.values()) {
       const dated = candidates.filter((candidate) => candidate.issueDate).sort((a, b) => b.issueDate.localeCompare(a.issueDate));
       const latest = dated[0];
@@ -172,6 +183,7 @@ async function summarizeDriveDocumentFolder(accessToken, folderId, today) {
   if (!/^\d/.test(String(selectedFolder.name || ''))) {
     return { folderId, files: 0, noDateFiles: 0, complete: true, latestDate: null, expiresOn: null, status: 'ignored', latestFileName: null };
   }
+  const registrationFolder = isExactlyOneNumberedFolder(selectedFolder.name);
   const pending = [{ folderId, depth: 0 }];
   const visited = new Set();
   let latest = null;
@@ -201,10 +213,10 @@ async function summarizeDriveDocumentFolder(accessToken, folderId, today) {
     }
   }
   return {
-    folderId, files, noDateFiles, complete,
+    folderId, files, noDateFiles, complete, rule: registrationFolder ? 'presence' : 'latest-date',
     latestDate: latest?.issueDate || null,
     expiresOn: latest ? addTwoYears(latest.issueDate) : null,
-    status: latest
+    status: registrationFolder ? (files ? 'valid' : 'expired') : latest
       ? (noDateFiles ? 'review' : addTwoYears(latest.issueDate) < today ? 'expired' : 'valid')
       : (files ? 'no-date' : 'empty'),
     latestFileName: latest?.name || null,
