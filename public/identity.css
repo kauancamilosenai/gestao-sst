@@ -224,6 +224,7 @@
   .record-person-main { flex: 1 1 100%; gap: 7px; padding: 7px 2px 2px; }
   .access-options { justify-content: flex-end; width: 100%; }
   .record-person-main .pill { display: none; }
+  .record-person-main .drive-document-validity { display: inline-flex; flex: none; white-space: nowrap; }
   .document-folder-head { flex-wrap: wrap; gap: 7px; }
   .folder-copy { flex: 1 1 calc(100% - 40px); }
   .document-folder-head .pill { margin-left: 37px; }
