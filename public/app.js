@@ -96,7 +96,7 @@ let showEmployeeForm = false;
 let showCompanyEmployeeForm = false;
 let showDocumentForm = false;
 let openDocumentFolders = new Set();
-let employeeFilters = { search: '', companyId: '', status: '', documentState: '' };
+let employeeFilters = { search: '', companyId: '', status: '', documentState: '', validity: '' };
 let companyFilters = { search: '', status: 'active' };
 let expiryDrafts = {};
 let systemPreferences = loadSystemPreferences();
@@ -331,6 +331,22 @@ function internalEmployeeValidity(employee) {
   if (expired) return { label: 'Inválido', className: 'expired', detail: `${expired} documento(s) vencido(s)` };
   if (expiring) return { label: 'A vencer', className: 'expiring', detail: `${expiring} documento(s) próximo(s) do vencimento` };
   return { label: 'Válido', className: 'valid', detail: 'Documentos mais recentes dentro do prazo' };
+}
+function driveEmployeeValidity(employee) {
+  if (driveEmployeeDirectory.validityLoading || (!driveEmployeeDirectory.validityLoaded && driveConnected)) return { label: 'Verificando…', className: 'inactive', detail: 'Analisando a documentação' };
+  const result = driveEmployeeDirectory.validityByEmployee[employee.directoryKey];
+  if (!result) return { label: 'Não verificado', className: 'inactive', detail: 'Não foi possível verificar esta pasta' };
+  if (!result.complete) return { label: 'Parcial', className: 'expiring', detail: 'A análise não percorreu todas as pastas' };
+  if (result.invalid) return { label: 'Inválido', className: 'expired', detail: `${result.invalid} tipo(s) inválido(s)` };
+  if (result.noDate) return result.valid ? { label: 'Revisar', className: 'expiring', detail: `${result.noDate} tipo(s) sem data` } : { label: 'Sem data', className: 'expiring', detail: 'Nenhuma data encontrada nos documentos' };
+  if (result.valid) return { label: 'Válido', className: 'valid', detail: `${result.valid} tipo(s) válido(s)` };
+  if (result.ignoredFolders) return { label: 'Ignorado', className: 'inactive', detail: 'Somente pastas fora da análise' };
+  return { label: 'Sem documentos', className: 'inactive', detail: 'Nenhum documento encontrado' };
+}
+function matchesEmployeeValidityFilter(employee, isDriveEmployee = false) {
+  if (!employeeFilters.validity) return true;
+  const validity = isDriveEmployee ? driveEmployeeValidity(employee) : internalEmployeeValidity(employee);
+  return employeeFilters.validity === 'valid' ? validity.label === 'Válido' : validity.label !== 'Válido';
 }
 
 function persist() {
@@ -686,7 +702,8 @@ function renderEmployees() {
       || (employeeFilters.documentState === 'expiring' && counts.expiring > 0)
       || (employeeFilters.documentState === 'missing' && counts.total === 0);
     return matchSearch && (!employeeFilters.status || employee.status === employeeFilters.status)
-      && (!employeeFilters.companyId || employee.companyId === employeeFilters.companyId) && matchState;
+      && (!employeeFilters.companyId || employee.companyId === employeeFilters.companyId) && matchState
+      && matchesEmployeeValidityFilter(employee);
   }).sort((a, b) => a.fullName.localeCompare(b.fullName, 'pt-BR'));
   const driveEmployees = driveEmployeeDirectory.employees.filter((employee) => {
     const search = employeeFilters.search.toLocaleLowerCase('pt-BR');
@@ -694,23 +711,13 @@ function renderEmployees() {
       || employee.companyName.toLocaleLowerCase('pt-BR').includes(search);
     const matchCompany = !employeeFilters.companyId || employee.companyId === employeeFilters.companyId;
     const matchDocs = !employeeFilters.documentState;
-    return matchSearch && matchCompany && (!employeeFilters.status || employee.status === employeeFilters.status) && matchDocs;
+    return matchSearch && matchCompany && (!employeeFilters.status || employee.status === employeeFilters.status) && matchDocs
+      && matchesEmployeeValidityFilter(employee, true);
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   const filtered = [
     ...manualEmployees.map((employee) => ({ ...employee, source: 'internal' })),
     ...driveEmployees.map((employee) => ({ ...employee, fullName: employee.name, source: 'drive' })),
   ].sort((a, b) => a.fullName.localeCompare(b.fullName, 'pt-BR'));
-  const driveValidity = (employee) => {
-    if (driveEmployeeDirectory.validityLoading || (!driveEmployeeDirectory.validityLoaded && driveConnected)) return { label: 'Verificando…', className: 'inactive', detail: 'Analisando a documentação' };
-    const result = driveEmployeeDirectory.validityByEmployee[employee.directoryKey];
-    if (!result) return { label: 'Não verificado', className: 'inactive', detail: 'Não foi possível verificar esta pasta' };
-    if (!result.complete) return { label: 'Parcial', className: 'expiring', detail: 'A análise não percorreu todas as pastas' };
-    if (result.invalid) return { label: 'Inválido', className: 'expired', detail: `${result.invalid} tipo(s) inválido(s)` };
-    if (result.noDate) return result.valid ? { label: 'Revisar', className: 'expiring', detail: `${result.noDate} tipo(s) sem data` } : { label: 'Sem data', className: 'expiring', detail: 'Nenhuma data encontrada nos documentos' };
-    if (result.valid) return { label: 'Válido', className: 'valid', detail: `${result.valid} tipo(s) válido(s)` };
-    if (result.ignoredFolders) return { label: 'Ignorado', className: 'inactive', detail: 'Somente pastas fora da análise' };
-    return { label: 'Sem documentos', className: 'inactive', detail: 'Nenhum documento encontrado' };
-  };
   const loadingNotice = driveEmployeeDirectory.loading || (!driveEmployeeDirectory.loaded && driveConnected) ? '<p class="settings-note">Carregando colaboradores das pastas configuradas no Drive…</p>' : '';
   const errorNotice = driveEmployeeDirectory.error ? `<p class="settings-note">Não foi possível carregar os colaboradores do Drive: ${escapeHtml(driveEmployeeDirectory.error)}</p>` : '';
   const rootErrorsNotice = driveEmployeeDirectory.errors.length ? `<p class="settings-note">${driveEmployeeDirectory.errors.length} pasta(s) configurada(s) não puderam ser lidas. Verifique o acesso ou a seleção dessas pastas.</p>` : '';
@@ -720,11 +727,11 @@ function renderEmployees() {
     <div class="page-lead"><div><p>Cadastros internos e colaboradores das pastas configuradas no Drive. Itens do Drive são somente para consulta.</p></div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-employee-form">＋ Novo colaborador</button>' : ''}</div>
     ${showEmployeeForm && canManageRecords ? renderEmployeeForm() : ''}
     ${loadingNotice}${errorNotice}${rootErrorsNotice}${validityNotice}${filterNotice}
-    <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="employee-search" value="${escapeHtml(employeeFilters.search)}" placeholder="Nome ou empreiteira…"></label><select data-filter="employee-company"><option value="">Todas as empreiteiras</option>${companiesForTable().map((company) => `<option value="${company.id}" ${employeeFilters.companyId === company.id ? 'selected' : ''}>${escapeHtml(company.name)}</option>`).join('')}</select><select data-filter="employee-status"><option value="">Ativos e desligados</option><option value="active" ${employeeFilters.status === 'active' ? 'selected' : ''}>Ativos</option><option value="inactive" ${employeeFilters.status === 'inactive' ? 'selected' : ''}>Desligados</option></select><select data-filter="employee-docs"><option value="">Todos os documentos</option><option value="expired" ${employeeFilters.documentState === 'expired' ? 'selected' : ''}>Com documento vencido</option><option value="expiring" ${employeeFilters.documentState === 'expiring' ? 'selected' : ''}>Perto do vencimento</option><option value="missing" ${employeeFilters.documentState === 'missing' ? 'selected' : ''}>Sem documentos</option></select><span class="results-count">${filtered.length} colaboradores</span></div>
+    <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="employee-search" value="${escapeHtml(employeeFilters.search)}" placeholder="Nome ou empreiteira…"></label><select data-filter="employee-company"><option value="">Todas as empreiteiras</option>${companiesForTable().map((company) => `<option value="${company.id}" ${employeeFilters.companyId === company.id ? 'selected' : ''}>${escapeHtml(company.name)}</option>`).join('')}</select><select data-filter="employee-status"><option value="">Ativos e desligados</option><option value="active" ${employeeFilters.status === 'active' ? 'selected' : ''}>Ativos</option><option value="inactive" ${employeeFilters.status === 'inactive' ? 'selected' : ''}>Desligados</option></select><select data-filter="employee-docs"><option value="">Todos os documentos</option><option value="expired" ${employeeFilters.documentState === 'expired' ? 'selected' : ''}>Com documento vencido</option><option value="expiring" ${employeeFilters.documentState === 'expiring' ? 'selected' : ''}>Perto do vencimento</option><option value="missing" ${employeeFilters.documentState === 'missing' ? 'selected' : ''}>Sem documentos</option></select><select data-filter="employee-validity"><option value="" ${!employeeFilters.validity ? 'selected' : ''}>Todas as documentações</option><option value="valid" ${employeeFilters.validity === 'valid' ? 'selected' : ''}>Documentações válidas</option><option value="attention" ${employeeFilters.validity === 'attention' ? 'selected' : ''}>Precisam de atenção</option></select><span class="results-count">${filtered.length} colaboradores</span></div>
     <div class="surface table-wrap"><table><thead><tr><th>COLABORADOR</th><th>EMPREITEIRA</th><th>ATUAÇÃO</th><th>DOCUMENTOS</th><th>VALIDAÇÃO</th><th>SITUAÇÃO</th><th>ACESSO</th></tr></thead><tbody>
       ${filtered.map((employee) => {
         if (employee.source === 'drive') {
-          const validity = driveValidity(employee);
+          const validity = driveEmployeeValidity(employee);
           return `<tr><td><span class="avatar person-avatar">${initials(employee.fullName)}</span><strong>${escapeHtml(employee.fullName)}</strong><small class="record-author">Pasta do Drive · somente consulta</small></td><td>${escapeHtml(employee.companyName)}</td><td>${escapeHtml(employee.workName || `Obra ${employee.workIndex}`)}</td><td><span class="doc-count">Drive</span></td><td><span class="pill ${validity.className}" title="${escapeHtml(validity.detail)}">${validity.label}</span></td><td><span class="pill ${employee.status}">${employee.status === 'active' ? 'Ativo' : 'Desligado'}</span></td><td><div class="access-options"><button class="row-access-button quick" data-action="quick-drive-directory-employee" data-key="${escapeHtml(employee.directoryKey)}">Acesso rápido</button><button class="row-access-button full" data-action="open-drive-directory-employee" data-key="${escapeHtml(employee.directoryKey)}">Acesso completo</button></div></td></tr>`;
         }
         const counts = employeeCounts(employee);
@@ -1613,6 +1620,7 @@ document.addEventListener('change', (event) => {
   if (filter === 'employee-company') employeeFilters.companyId = target.value;
   if (filter === 'employee-status') employeeFilters.status = target.value;
   if (filter === 'employee-docs') employeeFilters.documentState = target.value;
+  if (filter === 'employee-validity') employeeFilters.validity = target.value;
   render();
 });
 
@@ -1910,7 +1918,7 @@ async function endOtherSessions() {
 
 function resetDemo() {
   if (!window.confirm('Restaurar os dados de exemplo? As alterações feitas neste navegador serão apagadas.')) return;
-  data = initialState(); employeeFilters = { search: '', companyId: '', status: '', documentState: '' };
+  data = initialState(); employeeFilters = { search: '', companyId: '', status: '', documentState: '', validity: '' };
   companyFilters = { search: '', status: 'active' }; showCompanyForm = false; showEmployeeForm = false; showDocumentForm = false;
   persist(); drawer = null; drawerReturn = null; record = null; openDocumentFolders = new Set(); page = 'home'; render(); showToast('Exemplos restaurados.');
 }
