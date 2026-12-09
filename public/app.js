@@ -112,6 +112,9 @@ let driveContractorFolders = { active: [], archived: [], contractorRoot: null, a
 let driveContractorFoldersError = '';
 let driveContractorValidity = { statuses: {}, started: false, checked: 0, total: 0, generation: 0 };
 let driveCompanyView = { companyFolderId: '', companyName: '', parentFolderId: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', assignments: { workCount: 1, workFolders: [] }, assignmentsLoading: false, permittedFolderRootId: '', viewingAssignmentType: '', employeeFolderStatuses: {}, employeeFolderStatusesLoading: false, documentFolderStatuses: {}, documentFolderStatusesLoading: false, returnPage: 'companies', returnRecord: null };
+const driveQuickPreviewCache = new Map();
+let driveQuickPreviewHoverTimer = null;
+const DRIVE_QUICK_PREVIEW_CACHE_MS = 10000;
 
 function loadSystemPreferences() {
   try {
@@ -772,7 +775,7 @@ function renderDriveEmployeeDrawer(employee) {
   const folderStatus = (folder) => {
     if (!/^\d/.test(String(folder.name || ''))) return { label: 'Ignorado', detail: 'O nome não começa com número; pasta fora da análise · somente consulta', className: 'inactive' };
     const result = employee.folderStatuses?.[folder.id];
-    if (employee.loading) return { label: 'Verificando…', detail: 'Analisando a documentação', className: 'inactive' };
+    if (employee.loading || employee.validityLoading) return { label: 'Verificando…', detail: 'Analisando a documentação', className: 'inactive' };
     if (!result) return { label: 'Não verificado', detail: 'Não foi possível verificar esta pasta', className: 'expiring' };
     if (!result.complete) return { label: 'Parcial', detail: 'A análise não percorreu toda a pasta', className: 'expiring' };
     if (result.rule === 'presence') return result.status === 'valid' ? { label: 'Válido', date: '', detail: `${result.files} arquivo(s) encontrado(s); data não exigida · somente consulta`, className: 'valid' } : { label: 'Inválido', date: '', detail: 'Pasta vazia · somente consulta', className: 'expired' };
@@ -798,37 +801,60 @@ function renderDriveEmployeeDrawer(employee) {
   return `<div class="scrim" data-action="close-overlay"></div><aside class="drawer" role="dialog" aria-label="Prévia rápida do colaborador do Drive"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PRÉVIA RÁPIDA DO COLABORADOR</span><button class="close-button" data-action="close-overlay" aria-label="Fechar">×</button></div><span class="avatar" style="margin-top:17px;width:42px;height:42px">${initials(employee.name)}</span><h2>${escapeHtml(employee.name)}</h2><small class="record-author">${escapeHtml(driveCompanyView.companyName)} · ${escapeHtml(workName)}</small><span class="pill ${driveCompanyView.viewingEmployeeStatus}">${status}</span><button class="text-button drawer-open-page" data-action="open-drive-employee-from-drawer" data-id="${escapeHtml(employee.id)}" data-value="${escapeHtml(employee.name)}">Abrir ficha completa →</button></div><div class="drawer-body"><div class="drawer-facts"><div><span>EMPREITEIRA</span><strong>${escapeHtml(driveCompanyView.companyName)}</strong></div><div><span>OBRA</span><strong>${escapeHtml(workName)}</strong></div><div><span>DOCUMENTAÇÃO</span><strong>${employee.loading ? 'Carregando…' : `${folders.length} tipo(s) · ${files.length} arquivo(s) na raiz`}</strong></div></div><p class="settings-note">Dados consultados no Drive. O sistema não altera arquivos.</p>${employee.error ? `<div class="no-data"><strong>Não foi possível carregar a documentação</strong><small>${escapeHtml(employee.error)}</small></div>` : employee.loading ? '<div class="no-data"><strong>Carregando documentação do Drive…</strong></div>' : documentPanel}</div></aside>`;
 }
 
+function driveQuickPreviewRequest(employeeId) {
+  const allowedRootId = driveCompanyView.permittedFolderRootId || driveCompanyView.employeeListFolderId || employeeId;
+  const key = `${employeeId}:${allowedRootId}`;
+  const cached = driveQuickPreviewCache.get(key);
+  if (cached && (cached.expiresAt > Date.now() || cached.inFlight)) return cached;
+
+  const request = { expiresAt: 0, inFlight: true, folderIds: [], data: null };
+  const allowedRoot = `&allowedRootId=${encodeURIComponent(allowedRootId)}`;
+  request.entriesPromise = apiRequest(`/drive/files?folderId=${encodeURIComponent(employeeId)}${allowedRoot}`)
+    .then((result) => result.files || []);
+  request.statusesPromise = request.entriesPromise.then(async (entries) => {
+    request.folderIds = entries.filter((entry) => entry.mimeType === 'application/vnd.google-apps.folder' && /^\d/.test(String(entry.name || ''))).map((entry) => entry.id);
+    if (!request.folderIds.length) return {};
+    const result = await apiRequest(`/drive/folder-validity?folderIds=${encodeURIComponent(request.folderIds.join(','))}&allowedRootId=${encodeURIComponent(allowedRootId)}&today=${encodeURIComponent(todayISO())}`);
+    return Object.fromEntries((result.folders || []).map((item) => [item.folderId, item]));
+  }).catch(() => ({}));
+  request.readyPromise = Promise.all([request.entriesPromise, request.statusesPromise]).then(([entries, folderStatuses]) => {
+    request.data = { entries, folderStatuses };
+    request.inFlight = false;
+    request.expiresAt = Date.now() + DRIVE_QUICK_PREVIEW_CACHE_MS;
+    while (driveQuickPreviewCache.size > 12) driveQuickPreviewCache.delete(driveQuickPreviewCache.keys().next().value);
+    return request.data;
+  }).catch((error) => {
+    request.inFlight = false;
+    driveQuickPreviewCache.delete(key);
+    throw error;
+  });
+  driveQuickPreviewCache.set(key, request);
+  return request;
+}
+
+function prefetchDriveQuickPreview(employeeId) {
+  driveQuickPreviewRequest(employeeId).readyPromise.catch(() => {});
+}
+
 async function loadDriveQuickPreview(employee) {
   const validDrawer = () => drawer === employee && drawer.type === 'drive-employee';
+  const request = driveQuickPreviewRequest(employee.id);
   try {
-    const allowedRootId = driveCompanyView.permittedFolderRootId || driveCompanyView.employeeListFolderId || employee.id;
-    const allowedRoot = `&allowedRootId=${encodeURIComponent(allowedRootId)}`;
-    const result = await apiRequest(`/drive/files?folderId=${encodeURIComponent(employee.id)}${allowedRoot}`);
+    const entries = await request.entriesPromise;
     if (!validDrawer()) return;
-    employee.entries = result.files || [];
-    const folderIds = employee.entries.filter((entry) => entry.mimeType === 'application/vnd.google-apps.folder' && /^\d/.test(String(entry.name || ''))).map((entry) => entry.id);
-    if (folderIds.length) {
-      const validity = await apiRequest(`/drive/folder-validity?folderIds=${encodeURIComponent(folderIds.join(','))}&allowedRootId=${encodeURIComponent(allowedRootId)}&today=${encodeURIComponent(todayISO())}`);
-      if (!validDrawer()) return;
-      employee.folderStatuses = Object.fromEntries((validity.folders || []).map((item) => [item.folderId, item]));
-      employee.contentsByFolderId = {};
-      let nextFolderIndex = 0;
-      const readFolderContents = async () => {
-        while (nextFolderIndex < folderIds.length && validDrawer()) {
-          const folderId = folderIds[nextFolderIndex++];
-          try {
-            const contents = await apiRequest(`/drive/files?folderId=${encodeURIComponent(folderId)}${allowedRoot}`);
-            if (validDrawer()) employee.contentsByFolderId[folderId] = contents.files || [];
-          } catch { if (validDrawer()) employee.contentsByFolderId[folderId] = []; }
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(3, folderIds.length) }, readFolderContents));
-    }
+    employee.entries = entries;
+    employee.contentsByFolderId ||= {};
+    employee.loading = false;
+    employee.validityLoading = request.folderIds.length > 0;
+    renderDrawer();
+    const folderStatuses = await request.statusesPromise;
+    if (!validDrawer()) return;
+    employee.folderStatuses = folderStatuses;
   } catch (error) {
     if (!validDrawer()) return;
     employee.error = error.message || 'Falha ao carregar a documentação do Drive.';
   } finally {
-    if (validDrawer()) { employee.loading = false; renderDrawer(); }
+    if (validDrawer()) { employee.loading = false; employee.validityLoading = false; renderDrawer(); }
   }
 }
 
@@ -1243,6 +1269,25 @@ function backFromRecord() {
   record = page === 'company-detail' ? { type: 'company', id: previous.returnId, returnPage: 'companies' } : null;
   drawer = null; drawerReturn = null; render();
 }
+
+document.addEventListener('pointerover', (event) => {
+  const button = event.target.closest('[data-action="quick-drive-employee"]');
+  if (!button || event.pointerType === 'touch') return;
+  clearTimeout(driveQuickPreviewHoverTimer);
+  const employeeId = button.dataset.id;
+  driveQuickPreviewHoverTimer = setTimeout(() => prefetchDriveQuickPreview(employeeId), 140);
+});
+
+document.addEventListener('pointerout', (event) => {
+  if (!event.target.closest('[data-action="quick-drive-employee"]')) return;
+  if (event.relatedTarget?.closest?.('[data-action="quick-drive-employee"]')) return;
+  clearTimeout(driveQuickPreviewHoverTimer);
+});
+
+document.addEventListener('focusin', (event) => {
+  const button = event.target.closest('[data-action="quick-drive-employee"]');
+  if (button) prefetchDriveQuickPreview(button.dataset.id);
+});
 
 document.addEventListener('click', (event) => {
   const pageButton = event.target.closest('[data-page]');
