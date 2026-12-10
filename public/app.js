@@ -334,7 +334,7 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
 async function revalidateDriveCompany(companyFolderId) {
   if (!driveConnected) return showToast('Conecte o Google Drive antes de revalidar.');
   const company = companiesForTable().find((item) => item.driveFolderId === companyFolderId);
-  if (!company || companyIgnored(company) || companyListStatus(company) !== 'active') return;
+  if (!company || companyListStatus(company) !== 'active') return;
   if (driveEmployeeDirectory.loading || driveEmployeeDirectory.validityLoading) {
     return showToast('A verificação inicial ainda está em andamento. Tente novamente quando ela terminar.');
   }
@@ -410,7 +410,7 @@ async function revalidateDriveCompany(companyFolderId) {
     individuallyRevalidatedDriveCompanies.add(companyFolderId);
     driveEmployeeDirectory.validityDate = today;
     render();
-    showToast(`Validade de ${company.name} atualizada no Drive.`);
+    showToast(isIgnored ? `Dados da empreiteira ${company.name} atualizados; verificação ignorada.` : `Validade de ${company.name} atualizada no Drive.`);
   } catch (error) {
     reportApiError(error);
   } finally {
@@ -418,6 +418,14 @@ async function revalidateDriveCompany(companyFolderId) {
     if (page === 'companies') refreshDriveContractorValidityCells();
     else render();
   }
+}
+
+async function refreshDriveCompanyAfterConfigChange(companyFolderId) {
+  if (!driveConnected || !companyFolderId) return;
+  while (driveEmployeeDirectory.loading || driveEmployeeDirectory.validityLoading || driveRevalidatingCompanies.has(companyFolderId)) {
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+  }
+  await revalidateDriveCompany(companyFolderId);
 }
 const companyListStatus = (company) => company.driveFolderId ? (company.driveArchive ? 'inactive' : 'active') : company.status;
 const companyIgnored = (company) => Boolean(company?.ignored);
@@ -1530,37 +1538,42 @@ async function loadDriveEmployeeFolderAssignments(contractorFolderId = driveComp
 }
 
 async function saveDriveWorkCount(workCount) {
+  const companyFolderId = driveCompanyView.companyFolderId;
   try {
-    driveCompanyView.assignments = await apiRequest('/drive/contractor-folders', {
-      method: 'PUT', body: { companyFolderId: driveCompanyView.companyFolderId, type: 'work-count', workCount: Number(workCount) },
+    const assignments = await apiRequest('/drive/contractor-folders', {
+      method: 'PUT', body: { companyFolderId, type: 'work-count', workCount: Number(workCount) },
     });
-    invalidateDriveEmployeeDirectory();
+    if (driveCompanyView.companyFolderId === companyFolderId) driveCompanyView.assignments = assignments;
     render();
     showToast(`Quantidade de obras definida: ${workCount}.`);
+    void refreshDriveCompanyAfterConfigChange(companyFolderId);
   } catch (error) {
     showToast(error.message || 'Não foi possível salvar a quantidade de obras.');
   }
 }
 
 async function saveDriveWorkFolder(workIndex, folderId = driveCompanyView.folderId) {
+  const companyFolderId = driveCompanyView.companyFolderId;
   try {
-    driveCompanyView.assignments = await apiRequest('/drive/contractor-folders', {
-      method: 'PUT', body: { companyFolderId: driveCompanyView.companyFolderId, type: 'work', workIndex: Number(workIndex), folderId: folderId || null },
+    const assignments = await apiRequest('/drive/contractor-folders', {
+      method: 'PUT', body: { companyFolderId, type: 'work', workIndex: Number(workIndex), folderId: folderId || null },
     });
-    invalidateDriveEmployeeDirectory();
+    if (driveCompanyView.companyFolderId === companyFolderId) driveCompanyView.assignments = assignments;
     render();
     showToast(folderId ? `Pasta da Obra ${workIndex} salva.` : `Pasta da Obra ${workIndex} removida.`);
+    void refreshDriveCompanyAfterConfigChange(companyFolderId);
   } catch (error) {
     showToast(error.message || 'Não foi possível salvar a pasta da obra.');
   }
 }
 
 async function saveDriveWorkEmployeeFolder(workIndex, status, folderId = driveCompanyView.folderId, folderNotFound = false) {
+  const companyFolderId = driveCompanyView.companyFolderId;
   try {
-    driveCompanyView.assignments = await apiRequest('/drive/contractor-folders', {
-      method: 'PUT', body: { companyFolderId: driveCompanyView.companyFolderId, type: 'work-employee', workIndex: Number(workIndex), employeeStatus: status, folderId: folderId || null, folderNotFound },
+    const assignments = await apiRequest('/drive/contractor-folders', {
+      method: 'PUT', body: { companyFolderId, type: 'work-employee', workIndex: Number(workIndex), employeeStatus: status, folderId: folderId || null, folderNotFound },
     });
-    invalidateDriveEmployeeDirectory();
+    if (driveCompanyView.companyFolderId === companyFolderId) driveCompanyView.assignments = assignments;
     render();
     const statusLabel = status === 'active' ? 'ativos' : status === 'pj' ? 'PJ' : 'desligados';
     showToast(folderNotFound
@@ -1568,6 +1581,7 @@ async function saveDriveWorkEmployeeFolder(workIndex, status, folderId = driveCo
       : folderId
         ? `Pasta de funcionários ${statusLabel} da Obra ${workIndex} salva.`
         : `Seleção de funcionários ${statusLabel} da Obra ${workIndex} removida.`);
+    void refreshDriveCompanyAfterConfigChange(companyFolderId);
   } catch (error) {
     showToast(error.message || 'Não foi possível salvar a pasta de funcionários da obra.');
   }
@@ -2154,9 +2168,9 @@ async function saveCompanyIgnore(input, ignored) {
       if (ignored) ignoredIds.add(folderId); else ignoredIds.delete(folderId);
       driveContractorFolders.ignoredFolderIds = [...ignoredIds];
       linkDriveFoldersToCompanies();
-      invalidateDriveEmployeeDirectory();
+      driveEmployeeDirectory.employees = driveEmployeeDirectory.employees.map((employee) => employee.companyFolderId === folderId ? { ...employee, ignored } : employee);
       render();
-      void preloadBackgroundData();
+      void refreshDriveCompanyAfterConfigChange(folderId);
     } else {
       const company = companyById(id);
       if (!company) throw new Error('Empreiteira não encontrada.');
