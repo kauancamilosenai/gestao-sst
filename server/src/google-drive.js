@@ -560,7 +560,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     );
     const roots = rows.flatMap((assignment) => (assignment.workFolders || [])
       .filter((work) => Number(work.index) <= Number(assignment.workCount))
-      .flatMap((work) => [['active', work.activeFolderId], ['inactive', work.inactiveFolderId], ['pj', work.pjFolderId]]
+      .flatMap((work) => [['active', work.activeFolderId], ['pj', work.pjFolderId]]
         .filter(([, folderId]) => folderId)
         .map(([employeeStatus, folderId]) => ({
           companyFolderId: assignment.companyFolderId,
