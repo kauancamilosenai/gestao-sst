@@ -825,6 +825,78 @@ function renderCompanyPage(company) {
   </div>`;
 }
 
+function driveEmployeeRootValidity(work, employeeStatus) {
+  const folderId = work?.[`${employeeStatus}FolderId`];
+  if (work?.[`${employeeStatus}FolderState`] === 'not-found') {
+    return { label: 'Inválido', className: 'expired', detail: 'A pasta foi marcada como não existente/encontrada', employees: 0, valid: 0, invalid: 1, noDate: 0, expiring: 0, files: 0 };
+  }
+  if (!folderId) return { label: 'Não configurado', className: 'inactive', detail: 'Pasta não selecionada', employees: 0, valid: 0, invalid: 0, noDate: 0, expiring: 0, files: 0 };
+  if (!driveConnected) return { label: 'Drive desconectado', className: 'inactive', detail: 'Conecte o Drive para consultar a validade', employees: 0, valid: 0, invalid: 0, noDate: 0, expiring: 0, files: 0 };
+  const rootError = driveEmployeeDirectory.errors.some((error) => error.employeeRootFolderId === folderId);
+  const validityError = driveEmployeeDirectory.validityErrors.some((error) => error.employeeRootFolderId === folderId);
+  if (!driveEmployeeDirectory.loaded || driveEmployeeDirectory.loading || !driveEmployeeDirectory.validityLoaded || driveEmployeeDirectory.validityLoading) {
+    return { label: 'Verificando…', className: 'inactive', detail: 'Analisando as documentações desta pasta', employees: 0, valid: 0, invalid: 0, noDate: 0, expiring: 0, files: 0 };
+  }
+  if (rootError || validityError) return { label: 'Verificação parcial', className: 'expiring', detail: 'Não foi possível consultar todas as pastas desta categoria', employees: 0, valid: 0, invalid: 0, noDate: 0, expiring: 0, files: 0 };
+
+  const employees = driveEmployeeDirectory.employees.filter((employee) => employee.employeeRootFolderId === folderId);
+  if (!employees.length) return { label: 'Sem funcionários', className: 'inactive', detail: 'Nenhuma pasta de colaborador encontrada', employees: 0, valid: 0, invalid: 0, noDate: 0, expiring: 0, files: 0 };
+  const totals = employees.reduce((result, employee) => {
+    const status = driveEmployeeDirectory.validityByEmployee[employee.directoryKey];
+    if (!status) result.incomplete += 1;
+    else {
+      result.valid += Number(status.valid) || 0;
+      result.invalid += Number(status.invalid) || 0;
+      result.noDate += Number(status.noDate) || 0;
+      result.expiring += Number(status.expiring) || 0;
+      result.files += Number(status.files) || 0;
+      result.ignoredFolders += Number(status.ignoredFolders) || 0;
+      if (!status.complete) result.incomplete += 1;
+    }
+    return result;
+  }, { valid: 0, invalid: 0, noDate: 0, expiring: 0, files: 0, ignoredFolders: 0, incomplete: 0 });
+  const detail = `${totals.valid} válido(s) · ${totals.invalid} inválido(s) · ${totals.noDate} sem data · ${employees.length} colaborador(es)`;
+  if (totals.invalid) return { ...totals, employees: employees.length, label: 'Inválido', className: 'expired', detail };
+  if (totals.noDate) return { ...totals, employees: employees.length, label: 'Revisar', className: 'expiring', detail };
+  if (totals.incomplete) return { ...totals, employees: employees.length, label: 'Verificação parcial', className: 'expiring', detail };
+  if (totals.expiring) return { ...totals, employees: employees.length, label: 'A vencer', className: 'expiring', detail };
+  if (!totals.files && totals.ignoredFolders) return { ...totals, employees: employees.length, label: 'Ignorado', className: 'inactive', detail };
+  if (!totals.files) return { ...totals, employees: employees.length, label: 'Sem documentos', className: 'expired', detail };
+  if (!totals.files && totals.ignoredFolders) return { ...totals, employees: employees.length, label: 'Ignorado', className: 'inactive', detail };
+  return { ...totals, employees: employees.length, label: 'Tudo válido', className: 'valid', detail };
+}
+
+function driveWorkValidity(work, statuses) {
+  const configured = statuses.map((status) => driveEmployeeRootValidity(work, status));
+  const markedNotFound = configured.some((status) => status.invalid && status.label === 'Inválido' && status.employees === 0 && status.files === 0);
+  const selected = statuses.filter((status) => work?.[`${status}FolderId`]).map((status) => driveEmployeeRootValidity(work, status));
+  if (markedNotFound) return { label: 'Inválido', className: 'expired', detail: 'Uma ou mais pastas de funcionários não existem ou não foram encontradas' };
+  if (!selected.length) return { label: 'Não configurado', className: 'inactive', detail: 'Nenhuma pasta de funcionários selecionada' };
+  const totals = selected.reduce((result, status) => {
+    result.valid += Number(status.valid) || 0;
+    result.invalid += Number(status.invalid) || 0;
+    result.noDate += Number(status.noDate) || 0;
+    result.expiring += Number(status.expiring) || 0;
+    result.employees += Number(status.employees) || 0;
+    if (status.label === 'Ignorado') result.ignored = true;
+    if (status.label === 'Verificação parcial' || status.label === 'Verificando…' || status.label === 'Drive desconectado') result.incomplete = true;
+    if (status.label === 'Sem documentos') result.empty = true;
+    return result;
+  }, { valid: 0, invalid: 0, noDate: 0, expiring: 0, employees: 0, incomplete: false, empty: false, ignored: false });
+  const detail = `${totals.valid} válido(s) · ${totals.invalid} inválido(s) · ${totals.noDate} sem data · ${totals.employees} colaborador(es)`;
+  if (totals.invalid || totals.empty) return { label: 'Inválido', className: 'expired', detail };
+  if (totals.noDate) return { label: 'Revisar', className: 'expiring', detail };
+  if (totals.incomplete) return { label: 'Verificação parcial', className: 'expiring', detail };
+  if (totals.expiring) return { label: 'A vencer', className: 'expiring', detail };
+  if (totals.ignored && !totals.files) return { label: 'Ignorado', className: 'inactive', detail };
+  if (!totals.employees) return { label: 'Sem funcionários', className: 'inactive', detail };
+  return { label: 'Tudo válido', className: 'valid', detail };
+}
+
+function renderDriveValidityPill(summary) {
+  return `<span class="pill ${summary.className}" title="${escapeHtml(summary.detail)}">${escapeHtml(summary.label)}</span>`;
+}
+
 function renderDriveCompanyPage() {
   if (driveCompanyView.driveEmployee) return renderDriveEmployeePage();
   const needsFolderChoice = !driveCompanyView.viewingAssignmentType;
@@ -841,7 +913,10 @@ function renderDriveCompanyPage() {
   const workCards = Array.from({ length: Number(driveCompanyView.assignments.workCount) || 1 }, (_, offset) => {
     const index = offset + 1;
     const work = driveCompanyView.assignments.workFolders?.find((item) => Number(item.index) === index);
-    return `<article class="drive-assignment-item"><div class="drive-work-title"><span>OBRA ${index}</span>${work?.folderName ? `<strong>${escapeHtml(work.folderName)}</strong>` : ''}</div>${employeeFolderTypes.map(([status, label]) => { const idKey = `${status}FolderId`; const nameKey = `${status}FolderName`; const folderId = work?.[idKey]; return `<div class="drive-work-employee-result"><strong>${label}</strong><small>${driveCompanyView.assignmentsLoading ? 'Carregando configuração…' : escapeHtml(work?.[nameKey] || 'Pasta não liberada')}</small>${folderId ? `<button class="button button-light" data-action="open-assigned-drive-folder" data-type="work-employee" data-index="${index}" data-status="${status}">Visualizar pasta</button>${driveFolderLink(folderId, 'Abrir no Drive', 'button button-light')}` : ''}</div>`; }).join('')}</article>`;
+    const workValidity = driveCompanyView.assignmentsLoading
+      ? { label: 'Verificando…', className: 'inactive', detail: 'Carregando as pastas da obra' }
+      : driveWorkValidity(work, employeeFolderTypes.map(([status]) => status));
+    return `<article class="drive-assignment-item"><div class="drive-work-title"><span>OBRA ${index}</span>${work?.folderName ? `<strong>${escapeHtml(work.folderName)}</strong>` : ''}${renderDriveValidityPill(workValidity)}</div><small class="drive-validity-detail">${escapeHtml(workValidity.detail)}</small>${employeeFolderTypes.map(([status, label]) => { const idKey = `${status}FolderId`; const nameKey = `${status}FolderName`; const folderId = work?.[idKey]; const folderLabel = work?.[`${status}FolderState`] === 'not-found' ? 'Pasta não existe/encontrada' : work?.[nameKey] || 'Pasta não liberada'; const validity = driveEmployeeRootValidity(work, status); return `<div class="drive-work-employee-result"><div class="drive-work-employee-heading"><strong>${label}</strong>${renderDriveValidityPill(validity)}</div><small>${escapeHtml(folderLabel)}</small><small class="drive-validity-detail" title="${escapeHtml(validity.detail)}">${escapeHtml(validity.detail)}</small>${folderId ? `<button class="button button-light" data-action="open-assigned-drive-folder" data-type="work-employee" data-index="${index}" data-status="${status}">Visualizar pasta</button>${driveFolderLink(folderId, 'Abrir no Drive', 'button button-light')}` : ''}</div>`; }).join('')}</article>`;
   }).join('');
   const employeeFolderStatus = (folderId) => {
     const status = driveCompanyView.employeeFolderStatuses?.[folderId];
@@ -921,7 +996,7 @@ function renderDriveCompanyConfigPage() {
   const workCards = Array.from({ length: Number(driveCompanyView.assignments.workCount) || 1 }, (_, offset) => {
     const index = offset + 1;
     const work = driveCompanyView.assignments.workFolders?.find((item) => Number(item.index) === index);
-    return `<article class="drive-assignment-item drive-work-config"><span>Obra ${index}</span><strong>${driveCompanyView.assignmentsLoading ? 'Carregando configuração…' : escapeHtml(work?.folderName || 'Pasta da obra não selecionada')}</strong><div class="section-heading-actions"><button class="button button-light" data-action="assign-drive-work-current-folder" data-index="${index}" ${driveCompanyView.loading ? 'disabled' : ''}>Usar pasta atual para a obra</button>${work?.folderId ? `<button class="text-button" data-action="open-assigned-drive-folder" data-type="work" data-index="${index}">Abrir pasta da obra</button>${driveFolderLink(work.folderId, '↗ Abrir no Drive', 'text-button')}<button class="text-button danger-text" data-action="clear-drive-work-folder" data-index="${index}">Remover pasta da obra</button>` : ''}</div><div class="drive-work-employee-config">${[['active', 'Funcionários ativos'], ['inactive', 'Funcionários desligados'], ['pj', 'PJ']].map(([status, label]) => { const idKey = `${status}FolderId`; const nameKey = `${status}FolderName`; const folderId = work?.[idKey]; return `<div class="drive-work-employee-item"><span>${label}</span><strong>${escapeHtml(work?.[nameKey] || 'Pasta não selecionada')}</strong><div class="section-heading-actions"><button class="button button-light" data-action="assign-drive-work-employee-current" data-index="${index}" data-status="${status}" ${driveCompanyView.loading || !work?.folderId ? 'disabled' : ''}>Usar pasta atual</button>${folderId ? `<button class="text-button" data-action="open-assigned-drive-folder" data-type="work-employee" data-index="${index}" data-status="${status}">Abrir pasta</button>${driveFolderLink(folderId, '↗ Drive', 'text-button')}<button class="text-button danger-text" data-action="clear-drive-work-employee" data-index="${index}" data-status="${status}">Remover seleção</button>` : ''}</div></div>`; }).join('')}</div></article>`;
+    return `<article class="drive-assignment-item drive-work-config"><span>Obra ${index}</span><strong>${driveCompanyView.assignmentsLoading ? 'Carregando configuração…' : escapeHtml(work?.folderName || 'Pasta da obra não selecionada')}</strong><div class="section-heading-actions"><button class="button button-light" data-action="assign-drive-work-current-folder" data-index="${index}" ${driveCompanyView.loading ? 'disabled' : ''}>Usar pasta atual para a obra</button>${work?.folderId ? `<button class="text-button" data-action="open-assigned-drive-folder" data-type="work" data-index="${index}">Abrir pasta da obra</button>${driveFolderLink(work.folderId, '↗ Abrir no Drive', 'text-button')}<button class="text-button danger-text" data-action="clear-drive-work-folder" data-index="${index}">Remover pasta da obra</button>` : ''}</div><div class="drive-work-employee-config">${[['active', 'Funcionários ativos'], ['inactive', 'Funcionários desligados'], ['pj', 'PJ']].map(([status, label]) => { const idKey = `${status}FolderId`; const nameKey = `${status}FolderName`; const folderId = work?.[idKey]; const folderLabel = work?.[`${status}FolderState`] === 'not-found' ? 'Pasta não existe/encontrada' : work?.[nameKey] || 'Pasta não selecionada'; return `<div class="drive-work-employee-item"><span>${label}</span><strong>${escapeHtml(folderLabel)}</strong><div class="section-heading-actions"><button class="button button-light" data-action="assign-drive-work-employee-current" data-index="${index}" data-status="${status}" ${driveCompanyView.loading || !work?.folderId ? 'disabled' : ''}>Usar pasta atual</button><button class="text-button" data-action="mark-drive-work-employee-not-found" data-index="${index}" data-status="${status}" ${driveCompanyView.loading || !work?.folderId ? 'disabled' : ''}>Pasta não existe/encontrada</button>${folderId ? `<button class="text-button" data-action="open-assigned-drive-folder" data-type="work-employee" data-index="${index}" data-status="${status}">Abrir pasta</button>${driveFolderLink(folderId, '↗ Drive', 'text-button')}<button class="text-button danger-text" data-action="clear-drive-work-employee" data-index="${index}" data-status="${status}">Remover seleção</button>` : ''}</div></div>`; }).join('')}</div></article>`;
   }).join('');
   return `<div class="record-page"><div class="record-toolbar"><button class="text-button" data-action="close-drive-company-config">← Voltar para empreiteira</button>${driveFolderLink(driveCompanyView.folderId, '↗ Abrir pasta atual no Drive', 'button button-light')}<span class="pill active">Configuração · somente administrador</span></div>
     <section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveCompanyView.companyName)}</span><div class="record-identity"><span class="eyebrow">CONFIGURAR EMPREITEIRA</span><h2>${escapeHtml(driveCompanyView.companyName)}</h2><p>Configure as obras e selecione, dentro de cada uma, as pastas de funcionários ativos, desligados e PJ.</p><small class="record-author">A configuração será compartilhada com a equipe. O Drive não será alterado.</small></div></section>
@@ -1295,18 +1370,20 @@ async function saveDriveWorkFolder(workIndex, folderId = driveCompanyView.folder
   }
 }
 
-async function saveDriveWorkEmployeeFolder(workIndex, status, folderId = driveCompanyView.folderId) {
+async function saveDriveWorkEmployeeFolder(workIndex, status, folderId = driveCompanyView.folderId, folderNotFound = false) {
   try {
     driveCompanyView.assignments = await apiRequest('/drive/contractor-folders', {
-      method: 'PUT', body: { companyFolderId: driveCompanyView.companyFolderId, type: 'work-employee', workIndex: Number(workIndex), employeeStatus: status, folderId: folderId || null },
+      method: 'PUT', body: { companyFolderId: driveCompanyView.companyFolderId, type: 'work-employee', workIndex: Number(workIndex), employeeStatus: status, folderId: folderId || null, folderNotFound },
     });
     invalidateDriveContractorValidity();
     invalidateDriveEmployeeDirectory();
     render();
     const statusLabel = status === 'active' ? 'ativos' : status === 'pj' ? 'PJ' : 'desligados';
-    showToast(folderId
-      ? `Pasta de funcionários ${statusLabel} da Obra ${workIndex} salva.`
-      : `Seleção de funcionários ${statusLabel} da Obra ${workIndex} removida.`);
+    showToast(folderNotFound
+      ? `Pasta de funcionários ${statusLabel} da Obra ${workIndex} marcada como não existente/encontrada.`
+      : folderId
+        ? `Pasta de funcionários ${statusLabel} da Obra ${workIndex} salva.`
+        : `Seleção de funcionários ${statusLabel} da Obra ${workIndex} removida.`);
   } catch (error) {
     showToast(error.message || 'Não foi possível salvar a pasta de funcionários da obra.');
   }
@@ -1604,6 +1681,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'assign-drive-work-current-folder' && isAdmin) saveDriveWorkFolder(button.dataset.index);
   else if (action === 'clear-drive-work-folder' && isAdmin) saveDriveWorkFolder(button.dataset.index, null);
   else if (action === 'assign-drive-work-employee-current' && isAdmin) saveDriveWorkEmployeeFolder(button.dataset.index, button.dataset.status);
+  else if (action === 'mark-drive-work-employee-not-found' && isAdmin) saveDriveWorkEmployeeFolder(button.dataset.index, button.dataset.status, null, true);
   else if (action === 'clear-drive-work-employee' && isAdmin) saveDriveWorkEmployeeFolder(button.dataset.index, button.dataset.status, null);
   else if (action === 'drive-assigned-folders-back' && !isAdmin) returnToAssignedDriveFolders();
   else if (action === 'quick-company' || action === 'open-company') { drawer = { type: 'company', id }; drawerReturn = null; companyTab = 'active'; renderDrawer(); }

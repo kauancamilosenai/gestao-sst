@@ -649,11 +649,13 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       const workFolders = current?.work_folders || [];
       const work = workFolders.find((item) => Number(item.index) === workIndex);
       if (!work?.folderId) throw Object.assign(new Error(`Defina primeiro a pasta da Obra ${workIndex}.`), { status: 400, expose: true });
-      const folder = folderId ? await assertDriveDescendant(await getAccessToken(), String(folderId), work.folderId) : null;
+      const folderNotFound = req.body.folderNotFound === true;
+      const folder = !folderNotFound && folderId ? await assertDriveDescendant(await getAccessToken(), String(folderId), work.folderId) : null;
       const idKey = `${employeeStatus}FolderId`;
       const nameKey = `${employeeStatus}FolderName`;
+      const stateKey = `${employeeStatus}FolderState`;
       const updatedWorkFolders = workFolders.map((item) => Number(item.index) === workIndex
-        ? { ...item, [idKey]: folder?.id || null, [nameKey]: folder?.name || null } : item);
+        ? { ...item, [idKey]: folder?.id || null, [nameKey]: folder?.name || null, [stateKey]: folderNotFound ? 'not-found' : null } : item);
       const { rows: [assignment] } = await pool.query(
         `UPDATE google_drive_contractor_folders SET work_folders=$1::jsonb,updated_by_user_id=$2,updated_at=now()
          WHERE contractor_folder_id=$3
