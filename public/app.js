@@ -106,13 +106,16 @@ let sessionsLoadError = '';
 let systemHealthStatus = 'Verificando conexão…';
 let settingsDataLoading = false;
 let settingsDataLoaded = false;
+let settingsDataPromise = null;
 let remoteDataLoaded = false;
 let remoteDataLoadError = '';
 let driveContractorFolders = { active: [], archived: [], contractorRoot: null, archive: null };
 let driveContractorFoldersError = '';
 let driveConnected = false;
-let driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityErrors: [], generation: 0 };
+let driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', companyFolderIdsKey: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityDate: '', validityErrors: [], generation: 0 };
 let driveContractorValidity = { statuses: {}, started: false, checked: 0, total: 0, generation: 0 };
+let driveContractorValidityPromise = null;
+let backgroundPreloadPromise = null;
 let driveCompanyView = { companyFolderId: '', companyName: '', parentFolderId: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', assignments: { workCount: 1, workFolders: [] }, assignmentsLoading: false, permittedFolderRootId: '', viewingAssignmentType: '', employeeFolderStatuses: {}, employeeFolderStatusesLoading: false, documentFolderStatuses: {}, documentFolderStatusesLoading: false, returnPage: 'companies', returnRecord: null };
 const driveQuickPreviewCache = new Map();
 let driveQuickPreviewHoverTimer = null;
@@ -200,9 +203,15 @@ function companiesForTable() {
 }
 
 async function loadDriveEmployeeDirectory() {
-  if (driveEmployeeDirectory.loading || driveEmployeeDirectory.loaded || page !== 'employees') return;
-  const generation = driveEmployeeDirectory.generation;
   const companies = companiesForTable().filter((company) => company.driveFolderId);
+  const ids = [...new Set(companies.map((company) => company.driveFolderId))];
+  const companyFolderIdsKey = ids.slice().sort().join(',');
+  if (driveEmployeeDirectory.loading && driveEmployeeDirectory.companyFolderIdsKey === companyFolderIdsKey) return;
+  if (driveEmployeeDirectory.loaded && driveEmployeeDirectory.companyFolderIdsKey === companyFolderIdsKey) return;
+  if (driveEmployeeDirectory.companyFolderIdsKey !== companyFolderIdsKey) {
+    driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', companyFolderIdsKey, validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityDate: '', validityErrors: [], generation: driveEmployeeDirectory.generation + 1 };
+  }
+  const generation = driveEmployeeDirectory.generation;
   if (!driveConnected || !companies.length) {
     driveEmployeeDirectory.loaded = true;
     return;
@@ -210,7 +219,6 @@ async function loadDriveEmployeeDirectory() {
   driveEmployeeDirectory.loading = true;
   driveEmployeeDirectory.error = '';
   try {
-    const ids = [...new Set(companies.map((company) => company.driveFolderId))];
     const results = [];
     for (let offset = 0; offset < ids.length; offset += 100) {
       results.push(await apiRequest(`/drive/employee-directory?companyFolderIds=${encodeURIComponent(ids.slice(offset, offset + 100).join(','))}`));
@@ -236,13 +244,18 @@ async function loadDriveEmployeeDirectory() {
       driveEmployeeDirectory.loading = false;
       driveEmployeeDirectory.loaded = true;
       if (page === 'employees') render();
-      if (!driveEmployeeDirectory.error && driveEmployeeDirectory.employees.length) void loadDriveEmployeeDirectoryValidity(generation);
     }
   }
 }
 
 async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDirectory.generation) {
-  if (driveEmployeeDirectory.validityLoading || driveEmployeeDirectory.validityLoaded || !driveEmployeeDirectory.loaded || !driveConnected) return;
+  const today = todayISO();
+  if (driveEmployeeDirectory.validityLoading || (driveEmployeeDirectory.validityLoaded && driveEmployeeDirectory.validityDate === today) || !driveEmployeeDirectory.loaded || !driveConnected || driveEmployeeDirectory.error) return;
+  if (!driveEmployeeDirectory.employees.length) {
+    driveEmployeeDirectory.validityLoaded = true;
+    driveEmployeeDirectory.validityDate = today;
+    return;
+  }
   driveEmployeeDirectory.validityLoading = true;
   driveEmployeeDirectory.validityErrors = [];
   if (page === 'employees') render();
@@ -250,7 +263,7 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
     const ids = [...new Set(companiesForTable().filter((company) => company.driveFolderId).map((company) => company.driveFolderId))];
     const results = [];
     for (let offset = 0; offset < ids.length; offset += 100) {
-      results.push(await apiRequest(`/drive/employee-directory-validity?companyFolderIds=${encodeURIComponent(ids.slice(offset, offset + 100).join(','))}&today=${encodeURIComponent(todayISO())}`));
+      results.push(await apiRequest(`/drive/employee-directory-validity?companyFolderIds=${encodeURIComponent(ids.slice(offset, offset + 100).join(','))}&today=${encodeURIComponent(today)}`));
       if (generation !== driveEmployeeDirectory.generation) return;
     }
     const statuses = {};
@@ -269,6 +282,7 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
     if (generation === driveEmployeeDirectory.generation) {
       driveEmployeeDirectory.validityLoading = false;
       driveEmployeeDirectory.validityLoaded = true;
+      driveEmployeeDirectory.validityDate = today;
       if (page === 'employees') render();
     }
   }
@@ -412,7 +426,6 @@ async function loadRemoteData() {
     driveContractorFolders = { active: [], archived: [], contractorRoot: null, archive: null };
     driveContractorFoldersError = '';
     driveConnected = false;
-    driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityErrors: [], generation: driveEmployeeDirectory.generation + 1 };
     try {
       const driveStatus = await apiRequest('/drive/status');
       driveConnected = Boolean(driveStatus.connected);
@@ -423,6 +436,7 @@ async function loadRemoteData() {
     remoteDataLoadError = '';
     updateDataBanner('connected');
     render();
+    void preloadBackgroundData();
     return data;
   } catch (error) {
     remoteDataLoadError = error.message || 'Falha ao carregar os dados do PostgreSQL.';
@@ -493,8 +507,7 @@ function render() {
   main.classList.add('content-enter');
   renderDrawer();
   if (page === 'settings') loadSettingsData();
-  if (page === 'companies') startDriveContractorValidityScan();
-  if (page === 'employees') loadDriveEmployeeDirectory();
+  if (page === 'companies' || page === 'employees') void preloadBackgroundData();
 }
 
 function contractorDriveValidityView(company) {
@@ -527,7 +540,8 @@ function refreshDriveContractorValidityCells() {
 }
 
 function startDriveContractorValidityScan() {
-  if (driveContractorValidity.started || !driveContractorFolders.contractorRoot) return;
+  if (driveContractorValidity.started) return driveContractorValidityPromise || Promise.resolve();
+  if (!driveContractorFolders.contractorRoot) return Promise.resolve();
   const companies = [...new Map(companiesForTable().filter((company) => company.driveFolderId)
     .map((company) => [company.driveFolderId, company])).values()];
   if (!companies.length) return;
@@ -553,11 +567,14 @@ function startDriveContractorValidityScan() {
       if (page === 'companies') refreshDriveContractorValidityCells();
     }
   };
-  void Promise.all(Array.from({ length: Math.min(2, companies.length) }, worker));
+  driveContractorValidityPromise = Promise.all(Array.from({ length: Math.min(2, companies.length) }, worker))
+    .finally(() => { if (driveContractorValidity.generation === generation) driveContractorValidityPromise = null; });
+  return driveContractorValidityPromise;
 }
 
 function invalidateDriveContractorValidity() {
   driveContractorValidity = { statuses: {}, started: false, checked: 0, total: 0, generation: driveContractorValidity.generation + 1 };
+  driveContractorValidityPromise = null;
 }
 
 function renderSystemSettings() {
@@ -600,17 +617,32 @@ function formatDateTime(value) {
 }
 
 async function loadSettingsData(force = false) {
-  if (settingsDataLoading || (settingsDataLoaded && !force)) return;
+  if (settingsDataLoading) return settingsDataPromise;
+  if (settingsDataLoaded && !force) return;
   settingsDataLoading = true;
   sessionsLoadError = '';
-  const [health, sessions] = await Promise.allSettled([apiRequest('/health'), apiRequest('/auth/sessions')]);
-  systemHealthStatus = health.status === 'fulfilled' && health.value?.database === 'connected'
-    ? 'Banco de dados conectado' : 'Não foi possível verificar a conexão';
-  if (sessions.status === 'fulfilled') activeSessions = sessions.value;
-  else { activeSessions = []; sessionsLoadError = sessions.reason?.message || 'Não foi possível carregar as sessões.'; }
-  settingsDataLoading = false;
-  settingsDataLoaded = true;
-  if (page === 'settings') render();
+  settingsDataPromise = (async () => {
+    const [health, sessions] = await Promise.allSettled([apiRequest('/health'), apiRequest('/auth/sessions')]);
+    systemHealthStatus = health.status === 'fulfilled' && health.value?.database === 'connected'
+      ? 'Banco de dados conectado' : 'Não foi possível verificar a conexão';
+    if (sessions.status === 'fulfilled') activeSessions = sessions.value;
+    else { activeSessions = []; sessionsLoadError = sessions.reason?.message || 'Não foi possível carregar as sessões.'; }
+    settingsDataLoading = false;
+    settingsDataLoaded = true;
+    settingsDataPromise = null;
+    if (page === 'settings') render();
+  })();
+  return settingsDataPromise;
+}
+
+async function preloadBackgroundData() {
+  if (backgroundPreloadPromise) return backgroundPreloadPromise;
+  backgroundPreloadPromise = (async () => {
+    await Promise.all([loadSettingsData(), loadDriveEmployeeDirectory()]);
+    await startDriveContractorValidityScan();
+    await loadDriveEmployeeDirectoryValidity();
+  })().finally(() => { backgroundPreloadPromise = null; });
+  return backgroundPreloadPromise;
 }
 
 function renderDashboard() {
@@ -1177,7 +1209,12 @@ function closeDriveCompanyConfig() {
 
 async function loadDriveEmployeeFolderAssignments(contractorFolderId = driveCompanyView.companyFolderId) {
   try {
-    const assignments = await apiRequest(`/drive/contractor-folders?companyFolderId=${encodeURIComponent(contractorFolderId)}`);
+    const cachedAssignment = driveEmployeeDirectory.loaded && !driveEmployeeDirectory.error
+      ? driveEmployeeDirectory.assignments.find((item) => item.companyFolderId === contractorFolderId)
+      : null;
+    const assignments = cachedAssignment || (driveEmployeeDirectory.loaded && !driveEmployeeDirectory.error
+      ? { workCount: 1, workFolders: [] }
+      : await apiRequest(`/drive/contractor-folders?companyFolderId=${encodeURIComponent(contractorFolderId)}`));
     if (driveCompanyView.companyFolderId !== contractorFolderId) return;
     driveCompanyView.assignments = assignments;
   } catch (error) {
@@ -1466,7 +1503,7 @@ function prepareDriveDirectoryEmployee(worker) {
 
 function invalidateDriveEmployeeDirectory() {
   driveEmployeeDirectory.generation += 1;
-  driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityErrors: [], generation: driveEmployeeDirectory.generation };
+  driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', companyFolderIdsKey: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityDate: '', validityErrors: [], generation: driveEmployeeDirectory.generation };
   if (page === 'employees') render();
 }
 
@@ -1581,7 +1618,7 @@ document.addEventListener('click', (event) => {
     if (previous) loadDriveFolder(previous.id, previous.name, previous.sharedWithMe, true);
     else loadDriveFolder('root', drawer?.sharedWithMe ? 'Compartilhados comigo' : 'Meu Drive', drawer?.sharedWithMe || false);
   }
-  else if (action === 'reload-data') { invalidateDriveContractorValidity(); loadRemoteData().then(() => showToast('Dados atualizados do PostgreSQL.')).catch(reportApiError); }
+  else if (action === 'reload-data') { invalidateDriveContractorValidity(); invalidateDriveEmployeeDirectory(); loadRemoteData().then(() => showToast('Dados atualizados do PostgreSQL e do Drive.')).catch(reportApiError); }
   else if (action === 'reset-demo') resetDemo();
 });
 
