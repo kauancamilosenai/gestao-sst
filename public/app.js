@@ -113,6 +113,7 @@ let driveContractorFolders = { active: [], archived: [], contractorRoot: null, a
 let driveContractorFoldersError = '';
 let driveConnected = false;
 let driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', companyFolderIdsKey: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityDate: '', validityErrors: [], generation: 0 };
+let driveValidityProgress = { phase: 'idle', completed: 0, total: 0, errorCount: 0 };
 let backgroundPreloadPromise = null;
 let driveCompanyView = { companyFolderId: '', companyName: '', parentFolderId: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', assignments: { workCount: 1, workFolders: [] }, assignmentsLoading: false, permittedFolderRootId: '', viewingAssignmentType: '', employeeFolderStatuses: {}, employeeFolderStatusesLoading: false, documentFolderStatuses: {}, documentFolderStatusesLoading: false, returnPage: 'companies', returnRecord: null };
 const driveQuickPreviewCache = new Map();
@@ -216,6 +217,10 @@ async function loadDriveEmployeeDirectory() {
   }
   driveEmployeeDirectory.loading = true;
   driveEmployeeDirectory.error = '';
+  if (driveConnected) {
+    driveValidityProgress = { phase: 'listing', completed: 0, total: 0, errorCount: 0 };
+    refreshDriveValidityProgress();
+  }
   try {
     const results = [];
     for (let offset = 0; offset < ids.length; offset += 100) {
@@ -241,8 +246,10 @@ async function loadDriveEmployeeDirectory() {
     if (generation === driveEmployeeDirectory.generation) {
       driveEmployeeDirectory.loading = false;
       driveEmployeeDirectory.loaded = true;
+      if (driveEmployeeDirectory.error) driveValidityProgress = { ...driveValidityProgress, phase: 'error' };
       if (page === 'employees' || page === 'home') render();
       else if (page === 'companies') refreshDriveContractorValidityCells();
+      refreshDriveValidityProgress();
     }
   }
 }
@@ -254,7 +261,9 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
   if (!eligibleEmployees.length) {
     driveEmployeeDirectory.validityLoaded = true;
     driveEmployeeDirectory.validityDate = today;
+    driveValidityProgress = { phase: 'complete', completed: 0, total: 0, errorCount: 0 };
     if (page === 'home' || page === 'employees' || page === 'companies') render();
+    refreshDriveValidityProgress();
     return;
   }
   driveEmployeeDirectory.validityLoading = true;
@@ -262,11 +271,30 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
   if (page === 'employees') render();
   try {
     const ids = [...new Set(companiesForTable().filter((company) => company.driveFolderId && companyListStatus(company) === 'active').map((company) => company.driveFolderId))];
+    const companies = new Map(companiesForTable().filter((company) => company.driveFolderId).map((company) => [company.driveFolderId, company]));
     const results = [];
-    for (let offset = 0; offset < ids.length; offset += 100) {
-      results.push(await apiRequest(`/drive/employee-directory-validity?companyFolderIds=${encodeURIComponent(ids.slice(offset, offset + 100).join(','))}&today=${encodeURIComponent(today)}`));
-      if (generation !== driveEmployeeDirectory.generation) return;
-    }
+    let cursor = 0;
+    driveValidityProgress = { phase: 'validating', completed: 0, total: ids.length, errorCount: 0 };
+    refreshDriveValidityProgress();
+    const worker = async () => {
+      while (generation === driveEmployeeDirectory.generation) {
+        const index = cursor++;
+        if (index >= ids.length) return;
+        const companyFolderId = ids[index];
+        try {
+          results.push(await apiRequest(`/drive/employee-directory-validity?companyFolderIds=${encodeURIComponent(companyFolderId)}&today=${encodeURIComponent(today)}`));
+        } catch (error) {
+          results.push({ roots: [], errors: [{ companyFolderId, message: error.message || 'Não foi possível validar esta empreiteira.' }] });
+        }
+        if (generation !== driveEmployeeDirectory.generation) return;
+        driveValidityProgress.completed += 1;
+        driveValidityProgress.errorCount = results.reduce((count, result) => count + (result.errors || []).length, 0);
+        driveValidityProgress.currentCompany = companies.get(companyFolderId)?.name || '';
+        refreshDriveValidityProgress();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, ids.length) }, worker));
+    if (generation !== driveEmployeeDirectory.generation) return;
     const statuses = {};
     const directoryKeys = new Map(driveEmployeeDirectory.employees.map((employee) => [`${employee.employeeRootFolderId}::${employee.id}`, employee.directoryKey]));
     for (const root of results.flatMap((result) => result.roots || [])) {
@@ -277,8 +305,12 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
     }
     driveEmployeeDirectory.validityByEmployee = statuses;
     driveEmployeeDirectory.validityErrors = results.flatMap((result) => result.errors || []);
+    driveValidityProgress = { ...driveValidityProgress, phase: 'complete', errorCount: driveEmployeeDirectory.validityErrors.length, currentCompany: '' };
   } catch (error) {
-    if (generation === driveEmployeeDirectory.generation) driveEmployeeDirectory.validityErrors = [{ message: error.message || 'Não foi possível verificar a documentação.' }];
+    if (generation === driveEmployeeDirectory.generation) {
+      driveEmployeeDirectory.validityErrors = [{ message: error.message || 'Não foi possível verificar a documentação.' }];
+      driveValidityProgress = { ...driveValidityProgress, phase: 'error', errorCount: 1 };
+    }
   } finally {
     if (generation === driveEmployeeDirectory.generation) {
       driveEmployeeDirectory.validityLoading = false;
@@ -286,6 +318,7 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
       driveEmployeeDirectory.validityDate = today;
       if (page === 'employees' || page === 'home') render();
       else if (page === 'companies') refreshDriveContractorValidityCells();
+      refreshDriveValidityProgress();
     }
   }
 }
@@ -706,6 +739,31 @@ function renderAttention(document) {
   return `<div class="attention-item"><span class="file-icon ${status}">▤</span><span class="attention-copy"><strong>${escapeHtml(document.type)}</strong><small>${escapeHtml(employee?.fullName || '')} · ${escapeHtml(companyName(employee?.companyId))}</small></span><span class="pill ${status}">${statusText(status)}</span><span class="attention-access"><button class="attention-access-quick" data-action="quick-employee" data-id="${employee?.id || ''}">Rápido</button><button class="attention-access-full" data-action="view-employee" data-id="${employee?.id || ''}">Completo</button></span></div>`;
 }
 
+function driveValidityProgressMarkup() {
+  const progress = driveValidityProgress;
+  if (!driveConnected || progress.phase === 'idle') return '';
+  if (progress.phase === 'listing') {
+    return '<div class="drive-validation-progress is-indeterminate" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>Preparando verificação do Drive</strong><span>Localizando pastas de colaboradores ativos e PJ…</span></div><div class="drive-validation-track"><i></i></div></div>';
+  }
+  if (progress.phase === 'validating') {
+    const total = Math.max(1, progress.total);
+    const percent = Math.min(100, Math.round(progress.completed / total * 100));
+    return `<div class="drive-validation-progress" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>Verificando ativos e PJ · ${percent}%</strong><span>${progress.completed} de ${progress.total} empreiteiras ativas${progress.currentCompany ? ` · última: ${escapeHtml(progress.currentCompany)}` : ''}</span></div><div class="drive-validation-track"><i style="width:${percent}%"></i></div></div>`;
+  }
+  if (progress.phase === 'error') {
+    return `<div class="drive-validation-progress has-errors" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>Verificação interrompida</strong><span>${progress.errorCount ? `${progress.errorCount} falha(s) encontrada(s)` : 'Não foi possível consultar o Drive'}</span></div><div class="drive-validation-track"><i style="width:100%"></i></div></div>`;
+  }
+  const message = progress.total
+    ? `${progress.completed} de ${progress.total} empreiteiras ativas consultadas${progress.errorCount ? ` · ${progress.errorCount} falha(s)` : ''}`
+    : 'Nenhum colaborador ativo ou PJ para verificar';
+  return `<div class="drive-validation-progress is-complete${progress.errorCount ? ' has-errors' : ''}" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>${progress.errorCount ? 'Verificação concluída com falhas' : 'Verificação concluída'}</strong><span>${message}</span></div><div class="drive-validation-track"><i style="width:100%"></i></div></div>`;
+}
+
+function refreshDriveValidityProgress() {
+  const host = document.querySelector('[data-drive-validation-progress]');
+  if (host) host.innerHTML = driveValidityProgressMarkup();
+}
+
 function renderCompanies() {
   const allCompanies = companiesForTable();
   const activeCount = allCompanies.filter((company) => companyListStatus(company) === 'active').length;
@@ -714,7 +772,7 @@ function renderCompanies() {
     && company.name.toLocaleLowerCase('pt-BR').includes(companyFilters.search.toLocaleLowerCase('pt-BR')))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   return `
-    <div class="page-lead"><div><p>Cadastros internos e pastas ativas ou encerradas do Drive aparecem juntos. Clique em “Ver pasta” para consultar os arquivos da empreiteira.</p>${driveContractorFoldersError ? `<small class="settings-note">Não foi possível carregar as pastas do caminho informado no Drive: ${escapeHtml(driveContractorFoldersError)}</small>` : ''}</div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-company-form">＋ Nova empreiteira</button>' : ''}</div>
+    <div class="page-lead"><div><p>Cadastros internos e pastas ativas ou encerradas do Drive aparecem juntos. Clique em “Ver pasta” para consultar os arquivos da empreiteira.</p>${driveContractorFoldersError ? `<small class="settings-note">Não foi possível carregar as pastas do caminho informado no Drive: ${escapeHtml(driveContractorFoldersError)}</small>` : ''}</div><div class="drive-validation-progress-host" data-drive-validation-progress>${driveValidityProgressMarkup()}</div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-company-form">＋ Nova empreiteira</button>' : ''}</div>
     ${showCompanyForm && canManageRecords ? `<form class="inline-form surface" data-form="company"><label class="field">Nome da empreiteira<input name="name" required placeholder="Razão social ou nome" autofocus></label><label class="field">CNPJ <small>opcional</small><input name="cnpj" placeholder="00.000.000/0000-00"></label><button class="button button-primary">Salvar empreiteira</button></form>` : ''}
     <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="company-search" value="${escapeHtml(companyFilters.search)}" placeholder="Buscar empreiteira…"></label><span class="results-count">${filtered.length} empreiteiras</span></div>
     <div class="section-tabs company-status-tabs" role="group" aria-label="Filtrar empreiteiras por situação"><button type="button" class="${companyFilters.status === 'active' ? 'active' : ''}" data-action="company-status-filter" data-value="active" aria-pressed="${companyFilters.status === 'active'}">Ligadas (${activeCount})</button><button type="button" class="${companyFilters.status === 'inactive' ? 'active' : ''}" data-action="company-status-filter" data-value="inactive" aria-pressed="${companyFilters.status === 'inactive'}">Desligadas (${inactiveCount})</button></div>
