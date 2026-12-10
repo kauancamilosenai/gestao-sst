@@ -476,9 +476,10 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     if (archive) {
       archived = await listChildFolders(accessToken, archive.id);
     }
+    const { rows: ignoredRows } = await pool.query('SELECT contractor_folder_id FROM google_drive_contractor_folders WHERE ignored=true');
 
     res.set('Cache-Control', 'no-store');
-    res.json({ contractorRoot: parent, archive, active, archived });
+    res.json({ contractorRoot: parent, archive, active, archived, ignoredFolderIds: ignoredRows.map((row) => row.contractor_folder_id) });
   }));
 
   app.get('/api/drive/contractor-folders', asyncRoute(async (req, res) => {
@@ -487,11 +488,11 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       throw Object.assign(new Error('Empreiteira do Drive inválida.'), { status: 400, expose: true });
     }
     const { rows: [assignment] } = await pool.query(
-      `SELECT work_count AS "workCount", work_folders AS "workFolders"
+      `SELECT work_count AS "workCount", work_folders AS "workFolders", ignored
        FROM google_drive_contractor_folders WHERE contractor_folder_id=$1`, [contractorFolderId],
     );
     res.set('Cache-Control', 'no-store');
-    res.json(assignment || { workCount: 1, workFolders: [] });
+    res.json(assignment || { workCount: 1, workFolders: [], ignored: false });
   }));
 
   app.get('/api/drive/employee-directory', asyncRoute(async (req, res) => {
@@ -503,7 +504,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
 
     const accessToken = await getAccessToken();
     const { rows } = await pool.query(
-      `SELECT contractor_folder_id AS "companyFolderId", work_count AS "workCount", work_folders AS "workFolders"
+      `SELECT contractor_folder_id AS "companyFolderId", work_count AS "workCount", work_folders AS "workFolders", ignored
        FROM google_drive_contractor_folders WHERE contractor_folder_id=ANY($1::text[])`, [companyFolderIds],
     );
     const roots = rows.flatMap((assignment) => (assignment.workFolders || [])
@@ -556,7 +557,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const accessToken = await getAccessToken();
     const { rows } = await pool.query(
       `SELECT contractor_folder_id AS "companyFolderId", work_count AS "workCount", work_folders AS "workFolders"
-       FROM google_drive_contractor_folders WHERE contractor_folder_id=ANY($1::text[])`, [companyFolderIds],
+       FROM google_drive_contractor_folders WHERE contractor_folder_id=ANY($1::text[]) AND ignored=false`, [companyFolderIds],
     );
     const roots = rows.flatMap((assignment) => (assignment.workFolders || [])
       .filter((work) => Number(work.index) <= Number(assignment.workCount))
@@ -597,6 +598,18 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       throw Object.assign(new Error('Empreiteira do Drive inválida.'), { status: 400, expose: true });
     }
     const { type, folderId } = req.body || {};
+    if (type === 'ignore') {
+      if (typeof req.body.ignored !== 'boolean') throw Object.assign(new Error('Informe se a empreiteira deve ser ignorada.'), { status: 400, expose: true });
+      const { rows: [assignment] } = await pool.query(
+        `INSERT INTO google_drive_contractor_folders(contractor_folder_id,ignored,updated_by_user_id,updated_at)
+         VALUES($1,$2,$3,now()) ON CONFLICT(contractor_folder_id) DO UPDATE SET
+         ignored=EXCLUDED.ignored,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+         RETURNING work_count AS "workCount",work_folders AS "workFolders",ignored`,
+        [contractorFolderId, req.body.ignored, req.user.id],
+      );
+      res.json(assignment);
+      return;
+    }
     if (type === 'work-count') {
       const workCount = Number(req.body.workCount);
       if (!Number.isInteger(workCount) || workCount < 1 || workCount > 4) {

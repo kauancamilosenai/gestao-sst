@@ -98,6 +98,20 @@ app.patch('/api/contractors/:id/status', requireRole('admin', 'manager'), asyncR
   res.json(result);
 }));
 
+app.patch('/api/contractors/:id/ignored', requireRole('admin'), asyncRoute(async (req, res) => {
+  if (typeof req.body?.ignored !== 'boolean') throw bad('Informe se a empreiteira deve ser ignorada.');
+  const result = await withTransaction(async (client) => {
+    const { rows: [company] } = await client.query(
+      'UPDATE contractors SET ignored=$1,updated_at=now() WHERE id=$2 RETURNING *', [req.body.ignored, req.params.id],
+    );
+    if (!company) return null;
+    await audit(client, req.user, 'contractor', company.id, 'ignore_changed', { ignored: company.ignored });
+    return company;
+  });
+  if (!result) return res.sendStatus(404);
+  res.json(result);
+}));
+
 app.get('/api/employees', asyncRoute(async (req, res) => {
   const { rows } = await pool.query(`SELECT e.*, c.name AS contractor_name,
       count(d.id)::int AS document_count,

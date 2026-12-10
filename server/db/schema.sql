@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS contractors (
   name text NOT NULL,
   cnpj text,
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+  ignored boolean NOT NULL DEFAULT false,
   created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
   created_by_name text,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -45,6 +46,7 @@ CREATE TABLE IF NOT EXISTS contractors (
 );
 ALTER TABLE contractors ADD COLUMN IF NOT EXISTS created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL;
 ALTER TABLE contractors ADD COLUMN IF NOT EXISTS created_by_name text;
+ALTER TABLE contractors ADD COLUMN IF NOT EXISTS ignored boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS employees (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -107,6 +109,7 @@ CREATE TABLE IF NOT EXISTS google_drive_connection (
 
 CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
   contractor_folder_id text PRIMARY KEY,
+  ignored boolean NOT NULL DEFAULT false,
   active_folder_id text,
   active_folder_name text,
   inactive_folder_id text,
@@ -120,6 +123,7 @@ CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
 );
 ALTER TABLE google_drive_contractor_folders ADD COLUMN IF NOT EXISTS work_count integer NOT NULL DEFAULT 1 CHECK (work_count BETWEEN 1 AND 4);
 ALTER TABLE google_drive_contractor_folders ADD COLUMN IF NOT EXISTS work_folders jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(work_folders) = 'array');
+ALTER TABLE google_drive_contractor_folders ADD COLUMN IF NOT EXISTS ignored boolean NOT NULL DEFAULT false;
 UPDATE google_drive_contractor_folders
 SET work_folders=jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
   'index',1,'folderId',contractor_folder_id,'folderName','Pasta da empreiteira',
