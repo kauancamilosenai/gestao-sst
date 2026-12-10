@@ -243,7 +243,7 @@ async function loadDriveEmployeeDirectory() {
     if (generation === driveEmployeeDirectory.generation) {
       driveEmployeeDirectory.loading = false;
       driveEmployeeDirectory.loaded = true;
-      if (page === 'employees') render();
+      if (page === 'employees' || page === 'home') render();
     }
   }
 }
@@ -254,6 +254,7 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
   if (!driveEmployeeDirectory.employees.length) {
     driveEmployeeDirectory.validityLoaded = true;
     driveEmployeeDirectory.validityDate = today;
+    if (page === 'home') render();
     return;
   }
   driveEmployeeDirectory.validityLoading = true;
@@ -283,7 +284,7 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
       driveEmployeeDirectory.validityLoading = false;
       driveEmployeeDirectory.validityLoaded = true;
       driveEmployeeDirectory.validityDate = today;
-      if (page === 'employees') render();
+      if (page === 'employees' || page === 'home') render();
     }
   }
 }
@@ -353,6 +354,7 @@ function driveEmployeeValidity(employee) {
   if (!result.complete) return { label: 'Parcial', className: 'expiring', detail: 'A análise não percorreu todas as pastas' };
   if (result.invalid) return { label: 'Inválido', className: 'expired', detail: `${result.invalid} tipo(s) inválido(s)` };
   if (result.noDate) return result.valid ? { label: 'Revisar', className: 'expiring', detail: `${result.noDate} tipo(s) sem data` } : { label: 'Sem data', className: 'expiring', detail: 'Nenhuma data encontrada nos documentos' };
+  if (result.expiring) return { label: 'A vencer', className: 'expiring', detail: `${result.expiring} tipo(s) vence(m) em até 2 meses` };
   if (result.valid) return { label: 'Válido', className: 'valid', detail: `${result.valid} tipo(s) válido(s)` };
   if (result.ignoredFolders) return { label: 'Ignorado', className: 'inactive', detail: 'Somente pastas fora da análise' };
   return { label: 'Sem documentos', className: 'inactive', detail: 'Nenhum documento encontrado' };
@@ -646,14 +648,32 @@ async function preloadBackgroundData() {
 }
 
 function renderDashboard() {
-  const activeCompanies = data.companies.filter((item) => item.status === 'active').length;
-  const inactiveCompanies = data.companies.length - activeCompanies;
-  const activeEmployees = data.employees.filter((item) => item.status === 'active').length;
-  const inactiveEmployees = data.employees.length - activeEmployees;
+  const companies = companiesForTable();
+  const activeCompanies = companies.filter((company) => companyListStatus(company) === 'active').length;
+  const inactiveCompanies = companies.length - activeCompanies;
+  const activeDatabaseEmployees = data.employees.filter((item) => item.status === 'active').length;
+  const inactiveDatabaseEmployees = data.employees.length - activeDatabaseEmployees;
+  const employeeDirectoryLoaded = driveEmployeeDirectory.loaded;
+  const driveCompanyByFolderId = new Map(companies.filter((company) => company.driveFolderId).map((company) => [company.driveFolderId, company]));
+  const activeDriveEmployees = driveEmployeeDirectory.employees.filter((employee) => employee.status === 'active'
+    && companyListStatus(driveCompanyByFolderId.get(employee.companyFolderId) || {}) === 'active');
+  const inactiveDriveEmployees = driveEmployeeDirectory.employees.length - activeDriveEmployees.length;
+  const activeEmployees = activeDatabaseEmployees + activeDriveEmployees.length;
+  const inactiveEmployees = inactiveDatabaseEmployees + inactiveDriveEmployees;
   const activeDocuments = data.documents.filter((document) => employeeById(document.employeeId)?.status === 'active'
     && companyById(employeeById(document.employeeId)?.companyId)?.status === 'active');
-  const expired = activeDocuments.filter((document) => expiryStatus(document) === 'expired').length;
-  const expiring = activeDocuments.filter((document) => expiryStatus(document) === 'expiring').length;
+  const expiredDatabaseDocuments = activeDocuments.filter((document) => expiryStatus(document) === 'expired').length;
+  const expiringDatabaseDocuments = activeDocuments.filter((document) => expiryStatus(document) === 'expiring').length;
+  const driveValidityLoaded = driveEmployeeDirectory.validityLoaded;
+  const driveDocumentCounts = activeDriveEmployees.reduce((counts, employee) => {
+    const validity = driveEmployeeDirectory.validityByEmployee[employee.directoryKey];
+    counts.expired += Number(validity?.expired) || 0;
+    counts.expiring += Number(validity?.expiring) || 0;
+    return counts;
+  }, { expired: 0, expiring: 0 });
+  const expired = expiredDatabaseDocuments + driveDocumentCounts.expired;
+  const expiring = expiringDatabaseDocuments + driveDocumentCounts.expiring;
+  const driveLabel = driveConnected ? ' · Banco + Drive' : '';
   const year = new Date().getFullYear();
   const monthly = Array.from({ length: 12 }, (_, index) => ({ month: index, count: 0 }));
   data.documents.filter((document) => document.isTraining && Number(document.issueDate.slice(0, 4)) === year)
@@ -666,10 +686,10 @@ function renderDashboard() {
   return `
     <div class="page-lead"><div><div class="eyebrow">RESUMO DO SISTEMA</div><p>Acompanhe empreiteiras, colaboradores e documentos em um só lugar.</p></div><span class="date-chip">◷ ${dateLabel}</span></div>
     <div class="metrics">
-      ${metric('▤', 'green', 'Empreiteiras ativas', activeCompanies, `${inactiveCompanies} desligadas`)}
-      ${metric('♙', 'blue', 'Colaboradores ativos', activeEmployees, `${inactiveEmployees} desligados`)}
-      ${metric('!', 'red', 'Documentos vencidos', expired, 'Precisam de regularização')}
-      ${metric('◷', 'amber', 'Vencem em até 2 meses', expiring, 'Próximos do vencimento')}
+      ${metric('▤', 'green', 'Empreiteiras ativas', activeCompanies, `${inactiveCompanies} desligadas${driveLabel}`)}
+      ${metric('♙', 'blue', 'Colaboradores ativos', driveConnected && !employeeDirectoryLoaded ? '…' : activeEmployees, `${driveConnected && !employeeDirectoryLoaded ? 'Carregando Drive…' : `${inactiveEmployees} desligados${driveLabel}`}`)}
+      ${metric('!', 'red', 'Documentos vencidos', driveConnected && !driveValidityLoaded ? '…' : expired, driveConnected && !driveValidityLoaded ? 'Carregando validação do Drive…' : `Precisam de regularização${driveLabel}`)}
+      ${metric('◷', 'amber', 'Vencem em até 2 meses', driveConnected && !driveValidityLoaded ? '…' : expiring, driveConnected && !driveValidityLoaded ? 'Carregando validação do Drive…' : `Próximos do vencimento${driveLabel}`)}
     </div>
     <div class="dashboard-grid">
       <section class="surface chart-card">

@@ -118,9 +118,16 @@ function addTwoYears(isoDate) {
   return `${year + 2}-${String(month).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
 }
 
+function addTwoMonths(isoDate) {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const target = new Date(Date.UTC(year, month + 1, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+}
+
 async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today) {
   const employees = (await listChildFolders(accessToken, employeeRootFolderId)).map((folder) => ({
-    id: folder.id, name: folder.name, files: 0, documents: 0, valid: 0, invalid: 0, noDate: 0, ignoredFolders: 0, registrationFolderFound: false, registrationFiles: 0, complete: true,
+    id: folder.id, name: folder.name, files: 0, documents: 0, valid: 0, invalid: 0, expired: 0, expiring: 0, noDate: 0, ignoredFolders: 0, registrationFolderFound: false, registrationFiles: 0, complete: true,
   }));
   const summaries = new Map(employees.map((employee) => [employee.id, employee]));
   const documentsByEmployee = new Map(employees.map((employee) => [employee.id, new Map()]));
@@ -182,8 +189,12 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
       const dated = candidates.filter((candidate) => candidate.issueDate).sort((a, b) => b.issueDate.localeCompare(a.issueDate));
       const latest = dated[0];
       if (!latest) employee.noDate += 1;
-      else if (addTwoYears(latest.issueDate) < today) employee.invalid += 1;
-      else employee.valid += 1;
+      else {
+        const expiresOn = addTwoYears(latest.issueDate);
+        if (expiresOn < today) { employee.invalid += 1; employee.expired += 1; }
+        else if (expiresOn <= addTwoMonths(today)) employee.expiring += 1;
+        else employee.valid += 1;
+      }
     }
   }
   return employees;
