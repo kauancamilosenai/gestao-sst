@@ -134,6 +134,8 @@
 .row-access-button:hover { transform: translateY(-1px); border-color: #bcd0bb; background: #f6faf4; }
 .row-access-button.quick { background: #edf5eb; color: #3c7049; }
 .row-access-button.full { background: #fff; color: #59675d; }
+.revalidate-company-button { display: block; margin-top: 4px; }
+.revalidate-company-button:disabled { cursor: wait; opacity: .62; }
 .drawer-quick-button { flex: none; border: 1px solid #dfe9dd; border-radius: 7px; background: #f3f8f1; color: #4c7653; padding: 6px 8px; font-size: 8px; font-weight: 750; }
 .worker-open-label { flex: none; font-size: 8px; font-weight: 700; white-space: nowrap; }
 .document-folders { display: grid; gap: 8px; }
