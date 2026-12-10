@@ -276,7 +276,7 @@ async function assertFolderReadableForUser(user, accessToken, folderId, allowedR
   }
   const { rows } = await pool.query('SELECT work_count,work_folders FROM google_drive_contractor_folders');
   const isAllowed = rows.some((row) => (row.work_folders || []).some((work) => Number(work.index) <= Number(row.work_count)
-    && [work.activeFolderId, work.inactiveFolderId].includes(allowedRootId)));
+    && [work.activeFolderId, work.inactiveFolderId, work.pjFolderId].includes(allowedRootId)));
   if (!isAllowed) throw Object.assign(new Error('Esta pasta não foi liberada pelo administrador.'), { status: 403, expose: true });
   await assertDriveDescendant(accessToken, folderId, allowedRootId);
 }
@@ -429,12 +429,13 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     );
     const workCount = Number(assignment?.work_count) || 1;
     const workFolders = assignment?.work_folders || [];
-    const expectedRoots = workCount;
+    const expectedRoots = workCount + workFolders.filter((work) => Number(work.index) <= workCount && work.pjFolderId).length;
     const roots = [];
     for (let index = 1; index <= workCount; index += 1) {
       const work = workFolders.find((item) => Number(item.index) === index);
-      const folderId = work?.activeFolderId;
-      if (folderId) roots.push({ folderId, workIndex: index, status: 'active' });
+      for (const [status, folderId] of [['active', work?.activeFolderId], ['pj', work?.pjFolderId]]) {
+        if (folderId) roots.push({ folderId, workIndex: index, status });
+      }
     }
     const summary = { configuredRoots: roots.length, expectedRoots, employees: 0, files: 0, valid: 0, invalid: 0, noDate: 0, ignoredFolders: 0, failedRoots: 0, complete: true };
     for (const root of roots) {
@@ -507,14 +508,14 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     );
     const roots = rows.flatMap((assignment) => (assignment.workFolders || [])
       .filter((work) => Number(work.index) <= Number(assignment.workCount))
-      .flatMap((work) => [['active', work.activeFolderId], ['inactive', work.inactiveFolderId]]
+      .flatMap((work) => [['active', work.activeFolderId], ['inactive', work.inactiveFolderId], ['pj', work.pjFolderId]]
         .filter(([, folderId]) => folderId)
         .map(([employeeStatus, folderId]) => ({
           companyFolderId: assignment.companyFolderId,
           workIndex: Number(work.index),
           workName: work.folderName || `Obra ${work.index}`,
           employeeRootFolderId: folderId,
-          employeeRootName: employeeStatus === 'active' ? work.activeFolderName : work.inactiveFolderName,
+          employeeRootName: work[`${employeeStatus}FolderName`],
           employeeStatus,
         }))));
     const employees = [];
@@ -559,7 +560,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     );
     const roots = rows.flatMap((assignment) => (assignment.workFolders || [])
       .filter((work) => Number(work.index) <= Number(assignment.workCount))
-      .flatMap((work) => [['active', work.activeFolderId], ['inactive', work.inactiveFolderId]]
+      .flatMap((work) => [['active', work.activeFolderId], ['inactive', work.inactiveFolderId], ['pj', work.pjFolderId]]
         .filter(([, folderId]) => folderId)
         .map(([employeeStatus, folderId]) => ({
           companyFolderId: assignment.companyFolderId,
@@ -639,7 +640,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     if (type === 'work-employee') {
       const workIndex = Number(req.body.workIndex);
       const employeeStatus = req.body.employeeStatus;
-      if (!Number.isInteger(workIndex) || workIndex < 1 || workIndex > 4 || !['active', 'inactive'].includes(employeeStatus)) {
+      if (!Number.isInteger(workIndex) || workIndex < 1 || workIndex > 4 || !['active', 'inactive', 'pj'].includes(employeeStatus)) {
         throw Object.assign(new Error('Obra ou situação de funcionários inválida.'), { status: 400, expose: true });
       }
       const { rows: [current] } = await pool.query('SELECT work_count,work_folders FROM google_drive_contractor_folders WHERE contractor_folder_id=$1', [contractorFolderId]);
@@ -649,8 +650,8 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       const work = workFolders.find((item) => Number(item.index) === workIndex);
       if (!work?.folderId) throw Object.assign(new Error(`Defina primeiro a pasta da Obra ${workIndex}.`), { status: 400, expose: true });
       const folder = folderId ? await assertDriveDescendant(await getAccessToken(), String(folderId), work.folderId) : null;
-      const idKey = employeeStatus === 'active' ? 'activeFolderId' : 'inactiveFolderId';
-      const nameKey = employeeStatus === 'active' ? 'activeFolderName' : 'inactiveFolderName';
+      const idKey = `${employeeStatus}FolderId`;
+      const nameKey = `${employeeStatus}FolderName`;
       const updatedWorkFolders = workFolders.map((item) => Number(item.index) === workIndex
         ? { ...item, [idKey]: folder?.id || null, [nameKey]: folder?.name || null } : item);
       const { rows: [assignment] } = await pool.query(
