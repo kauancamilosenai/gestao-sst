@@ -96,6 +96,8 @@ let showEmployeeForm = false;
 let showCompanyEmployeeForm = false;
 let showDocumentForm = false;
 let openDocumentFolders = new Set();
+const EMPLOYEE_PAGE_SIZE = 50;
+let employeePage = 1;
 let employeeFilters = { search: '', companyId: '', status: '', documentState: '', validity: '' };
 let companyFilters = { search: '', status: 'active' };
 let expiryDrafts = {};
@@ -944,6 +946,11 @@ function renderEmployees() {
     ...manualEmployees.map((employee) => ({ ...employee, source: 'internal' })),
     ...driveEmployees.map((employee) => ({ ...employee, fullName: employee.name, source: 'drive' })),
   ].sort((a, b) => a.fullName.localeCompare(b.fullName, 'pt-BR'));
+  const totalPages = Math.max(1, Math.ceil(filtered.length / EMPLOYEE_PAGE_SIZE));
+  employeePage = Math.min(employeePage, totalPages);
+  const pageEmployees = filtered.slice((employeePage - 1) * EMPLOYEE_PAGE_SIZE, employeePage * EMPLOYEE_PAGE_SIZE);
+  const firstVisibleEmployee = filtered.length ? (employeePage - 1) * EMPLOYEE_PAGE_SIZE + 1 : 0;
+  const lastVisibleEmployee = Math.min(employeePage * EMPLOYEE_PAGE_SIZE, filtered.length);
   const loadingNotice = driveEmployeeDirectory.loading || (!driveEmployeeDirectory.loaded && driveConnected) ? '<p class="settings-note">Carregando colaboradores das pastas configuradas no Drive…</p>' : '';
   const errorNotice = driveEmployeeDirectory.error ? `<p class="settings-note">Não foi possível carregar os colaboradores do Drive: ${escapeHtml(driveEmployeeDirectory.error)}</p>` : '';
   const rootErrorsNotice = driveEmployeeDirectory.errors.length ? `<p class="settings-note">${driveEmployeeDirectory.errors.length} pasta(s) configurada(s) não puderam ser lidas. Verifique o acesso ou a seleção dessas pastas.</p>` : '';
@@ -955,7 +962,7 @@ function renderEmployees() {
     ${loadingNotice}${errorNotice}${rootErrorsNotice}${validityNotice}${filterNotice}
     <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="employee-search" value="${escapeHtml(employeeFilters.search)}" placeholder="Nome ou empreiteira…"></label><select data-filter="employee-company"><option value="">Todas as empreiteiras</option>${companiesForTable().map((company) => `<option value="${company.id}" ${employeeFilters.companyId === company.id ? 'selected' : ''}>${escapeHtml(company.name)}</option>`).join('')}</select><select data-filter="employee-status"><option value="">Ativos, desligados e PJ</option><option value="active" ${employeeFilters.status === 'active' ? 'selected' : ''}>Ativos</option><option value="inactive" ${employeeFilters.status === 'inactive' ? 'selected' : ''}>Desligados</option><option value="pj" ${employeeFilters.status === 'pj' ? 'selected' : ''}>PJ</option></select><select data-filter="employee-docs"><option value="">Todos os documentos</option><option value="expired" ${employeeFilters.documentState === 'expired' ? 'selected' : ''}>Com documento vencido</option><option value="expiring" ${employeeFilters.documentState === 'expiring' ? 'selected' : ''}>Perto do vencimento</option><option value="missing" ${employeeFilters.documentState === 'missing' ? 'selected' : ''}>Sem documentos</option></select><select data-filter="employee-validity"><option value="" ${!employeeFilters.validity ? 'selected' : ''}>Todas as documentações</option><option value="valid" ${employeeFilters.validity === 'valid' ? 'selected' : ''}>Documentações válidas</option><option value="attention" ${employeeFilters.validity === 'attention' ? 'selected' : ''}>Precisam de atenção</option></select><span class="results-count">${filtered.length} colaboradores</span></div>
     <div class="surface table-wrap"><table><thead><tr><th>COLABORADOR</th><th>EMPREITEIRA</th><th>ATUAÇÃO</th><th>DOCUMENTOS</th><th>VALIDAÇÃO</th><th>SITUAÇÃO</th><th>ACESSO</th></tr></thead><tbody>
-      ${filtered.map((employee) => {
+      ${pageEmployees.map((employee) => {
         if (employee.source === 'drive') {
           const validity = driveEmployeeValidity(employee);
           const employeeStatusLabel = employee.status === 'active' ? 'Ativo' : employee.status === 'pj' ? 'PJ' : 'Desligado';
@@ -965,7 +972,8 @@ function renderEmployees() {
         const validity = internalEmployeeValidity(employee);
         return `<tr><td><span class="avatar person-avatar">${initials(employee.fullName)}</span><strong>${escapeHtml(employee.fullName)}</strong><small class="record-author">${creatorText(employee.createdByName)}</small></td><td>${escapeHtml(companyName(employee.companyId))}</td><td>${escapeHtml(employee.jobTitle || '—')}</td><td><span class="doc-count">${counts.total} docs</span>${counts.expired ? `<span class="tiny-alert">${counts.expired} vencido(s)</span>` : ''}</td><td><span class="pill ${validity.className}" title="${escapeHtml(validity.detail)}">${validity.label}</span></td><td><span class="pill ${employee.status}">${employee.status === 'active' ? 'Ativo' : 'Desligado'}</span></td><td><div class="access-options"><button class="row-access-button quick" data-action="quick-employee" data-id="${employee.id}">Acesso rápido</button><button class="row-access-button full" data-action="view-employee" data-id="${employee.id}">Acesso completo</button></div></td></tr>`;
       }).join('') || `<tr><td colspan="7"><div class="no-data"><strong>Nenhum colaborador encontrado</strong><small>Ajuste os filtros ou cadastre um colaborador.</small></div></td></tr>`}
-    </tbody></table></div>`;
+    </tbody></table></div>
+    ${filtered.length > EMPLOYEE_PAGE_SIZE ? `<nav class="employee-pagination" aria-label="Paginação de colaboradores"><span>Mostrando ${firstVisibleEmployee}–${lastVisibleEmployee} de ${filtered.length} colaboradores</span><div class="employee-pagination-controls"><button type="button" class="button button-light" data-action="employee-page" data-value="${employeePage - 1}" ${employeePage <= 1 ? 'disabled' : ''}>Anterior</button><span>Página ${employeePage} de ${totalPages}</span><button type="button" class="button button-light" data-action="employee-page" data-value="${employeePage + 1}" ${employeePage >= totalPages ? 'disabled' : ''}>Próxima</button></div></nav>` : ''}`;
 }
 
 function renderEmployeeForm(contractorId = '') {
@@ -1895,6 +1903,14 @@ document.addEventListener('click', (event) => {
   else if (action === 'close-overlay') { drawer = drawerReturn; drawerReturn = null; renderDrawer(); }
   else if (action === 'company-tab') { companyTab = value; render(); }
   else if (action === 'company-status-filter') { companyFilters.status = value; render(); }
+  else if (action === 'employee-page') {
+    const requestedPage = Number(value);
+    if (Number.isInteger(requestedPage) && requestedPage >= 1) {
+      employeePage = requestedPage;
+      render();
+      document.querySelector('.employee-pagination')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
   else if (action === 'toggle-document-folder') {
     const key = `${id}::${value}`;
     if (openDocumentFolders.has(key)) openDocumentFolders.delete(key);
@@ -1974,6 +1990,7 @@ document.addEventListener('change', (event) => {
   if (filter === 'employee-status') employeeFilters.status = target.value;
   if (filter === 'employee-docs') employeeFilters.documentState = target.value;
   if (filter === 'employee-validity') employeeFilters.validity = target.value;
+  if (filter.startsWith('employee-')) employeePage = 1;
   render();
 });
 
@@ -1983,7 +2000,7 @@ document.addEventListener('input', (event) => {
   if (!target.matches('[data-filter="employee-search"], [data-filter="company-search"]')) return;
   const key = target.dataset.filter;
   const cursor = target.selectionStart;
-  if (key === 'employee-search') employeeFilters.search = target.value;
+  if (key === 'employee-search') { employeeFilters.search = target.value; employeePage = 1; }
   else companyFilters.search = target.value;
   const focusSelector = `[data-filter="${key}"]`;
   if (page === 'employees') main.innerHTML = renderEmployees();
@@ -2303,7 +2320,7 @@ async function endOtherSessions() {
 
 function resetDemo() {
   if (!window.confirm('Restaurar os dados de exemplo? As alterações feitas neste navegador serão apagadas.')) return;
-  data = initialState(); employeeFilters = { search: '', companyId: '', status: '', documentState: '', validity: '' };
+  data = initialState(); employeeFilters = { search: '', companyId: '', status: '', documentState: '', validity: '' }; employeePage = 1;
   companyFilters = { search: '', status: 'active' }; showCompanyForm = false; showEmployeeForm = false; showDocumentForm = false;
   persist(); drawer = null; drawerReturn = null; record = null; openDocumentFolders = new Set(); page = 'home'; render(); showToast('Exemplos restaurados.');
 }
