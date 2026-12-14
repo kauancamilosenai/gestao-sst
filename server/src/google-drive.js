@@ -371,7 +371,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     res.json({ rules: saved.rules });
   }));
 
-  app.post('/api/drive/validity-rules/reset', asyncRoute(async (req, res) => {
+  app.post('/api/drive/validity-rules', asyncRoute(async (req, res) => {
     if (!['admin', 'manager'].includes(req.user?.role)) return res.status(403).json({ error: 'Somente administradores e gestores podem restaurar as validades.' });
     const contractorFolderId = String(req.body?.companyFolderId || '');
     if (!contractorFolderId || contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId)) {

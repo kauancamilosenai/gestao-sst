@@ -1594,7 +1594,7 @@ async function resetDriveValidityRules() {
   try {
     const companyFolderId = driveCompanyView.companyFolderId;
     const companyName = driveCompanyView.companyName;
-    const result = await apiRequest('/drive/validity-rules/reset', { method: 'POST', body: { companyFolderId } });
+    const result = await apiRequest('/drive/validity-rules', { method: 'POST', body: { companyFolderId } });
     if (driveCompanyView.companyFolderId === companyFolderId && page === 'drive-company-config') {
       driveValidityRules = result.rules || DEFAULT_DRIVE_VALIDITY_RULES.map((rule) => ({ ...rule }));
       render();
