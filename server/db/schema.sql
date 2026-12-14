@@ -127,6 +127,11 @@ CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
   CHECK ((active_folder_id IS NULL) = (active_folder_name IS NULL)),
   CHECK ((inactive_folder_id IS NULL) = (inactive_folder_name IS NULL))
 );
+CREATE TABLE IF NOT EXISTS google_drive_contractor_validity_rules (
+  contractor_folder_id text PRIMARY KEY,
+  rules jsonb NOT NULL CHECK (jsonb_typeof(rules) = 'array'),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 ALTER TABLE google_drive_contractor_folders ADD COLUMN IF NOT EXISTS work_count integer NOT NULL DEFAULT 1 CHECK (work_count BETWEEN 1 AND 4);
 ALTER TABLE google_drive_contractor_folders ADD COLUMN IF NOT EXISTS work_folders jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(work_folders) = 'array');
 ALTER TABLE google_drive_contractor_folders ADD COLUMN IF NOT EXISTS ignored boolean NOT NULL DEFAULT false;

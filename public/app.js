@@ -1300,7 +1300,8 @@ function renderDriveEmployeeDrawer(employee) {
 
 function driveQuickPreviewRequest(employeeId) {
   const allowedRootId = driveCompanyView.permittedFolderRootId || driveCompanyView.employeeListFolderId || employeeId;
-  const key = `${employeeId}:${allowedRootId}`;
+  const companyFolderId = driveCompanyView.companyFolderId || '';
+  const key = `${employeeId}:${allowedRootId}:${companyFolderId}`;
   const cached = driveQuickPreviewCache.get(key);
   if (cached && (cached.expiresAt > Date.now() || cached.inFlight)) return cached;
 
@@ -1311,7 +1312,7 @@ function driveQuickPreviewRequest(employeeId) {
   request.statusesPromise = request.entriesPromise.then(async (entries) => {
     request.folderIds = entries.filter((entry) => entry.mimeType === 'application/vnd.google-apps.folder' && /^\d/.test(String(entry.name || ''))).map((entry) => entry.id);
     if (!request.folderIds.length) return {};
-    const result = await apiRequest(`/drive/folder-validity?folderIds=${encodeURIComponent(request.folderIds.join(','))}&allowedRootId=${encodeURIComponent(allowedRootId)}&today=${encodeURIComponent(todayISO())}`);
+    const result = await apiRequest(`/drive/folder-validity?folderIds=${encodeURIComponent(request.folderIds.join(','))}&allowedRootId=${encodeURIComponent(allowedRootId)}&companyFolderId=${encodeURIComponent(companyFolderId)}&today=${encodeURIComponent(todayISO())}`);
     return Object.fromEntries((result.folders || []).map((item) => [item.folderId, item]));
   }).catch(() => ({}));
   request.readyPromise = Promise.all([request.entriesPromise, request.statusesPromise]).then(([entries, folderStatuses]) => {
@@ -1513,8 +1514,13 @@ function openDriveCompanyConfig() {
   driveCompanyView.loading = true;
   driveCompanyView.error = '';
   render();
-  apiRequest('/drive/validity-rules').then((result) => { driveValidityRules = result.rules || DEFAULT_DRIVE_VALIDITY_RULES; render(); }).catch(reportApiError);
-  loadDriveCompanyContents(driveCompanyView.companyFolderId);
+  const contractorFolderId = driveCompanyView.companyFolderId;
+  apiRequest(`/drive/validity-rules?companyFolderId=${encodeURIComponent(contractorFolderId)}`).then((result) => {
+    if (page !== 'drive-company-config' || driveCompanyView.companyFolderId !== contractorFolderId) return;
+    driveValidityRules = result.rules || DEFAULT_DRIVE_VALIDITY_RULES.map((rule) => ({ ...rule }));
+    render();
+  }).catch(reportApiError);
+  loadDriveCompanyContents(contractorFolderId);
 }
 
 function closeDriveCompanyConfig() {
@@ -1570,22 +1576,32 @@ async function saveDriveValidityRules() {
     months: labels[Number(document.querySelector(`[data-validity-months="${index}"]`)?.value)] ?? 24,
   }));
   try {
-    const result = await apiRequest('/drive/validity-rules', { method: 'PUT', body: { rules } });
-    driveValidityRules = result.rules;
-    invalidateDriveEmployeeDirectory();
-    render();
-    showToast('Validades salvas. A análise usará as novas regras na próxima consulta.');
+    const companyFolderId = driveCompanyView.companyFolderId;
+    const companyName = driveCompanyView.companyName;
+    const result = await apiRequest('/drive/validity-rules', { method: 'PUT', body: { companyFolderId, rules } });
+    if (driveCompanyView.companyFolderId === companyFolderId && page === 'drive-company-config') {
+      driveValidityRules = result.rules;
+      render();
+    }
+    invalidateDriveQuickPreviewForCompany(companyFolderId);
+    showToast(`Validades de ${companyName} salvas. Reavaliando somente esta empreiteira.`);
+    void refreshDriveCompanyAfterConfigChange(companyFolderId);
   } catch (error) { reportApiError(error); }
 }
 
 async function resetDriveValidityRules() {
-  if (!window.confirm('Tem certeza de que deseja restaurar as validades padrão do sistema? Esta ação substituirá as configurações atuais para toda a equipe.')) return;
+  if (!window.confirm(`Tem certeza de que deseja restaurar as validades padrão do sistema para ${driveCompanyView.companyName}?`)) return;
   try {
-    const result = await apiRequest('/drive/validity-rules/reset', { method: 'POST' });
-    driveValidityRules = result.rules || DEFAULT_DRIVE_VALIDITY_RULES.map((rule) => ({ ...rule }));
-    invalidateDriveEmployeeDirectory();
-    render();
-    showToast('Validades padrão do sistema restauradas.');
+    const companyFolderId = driveCompanyView.companyFolderId;
+    const companyName = driveCompanyView.companyName;
+    const result = await apiRequest('/drive/validity-rules/reset', { method: 'POST', body: { companyFolderId } });
+    if (driveCompanyView.companyFolderId === companyFolderId && page === 'drive-company-config') {
+      driveValidityRules = result.rules || DEFAULT_DRIVE_VALIDITY_RULES.map((rule) => ({ ...rule }));
+      render();
+    }
+    invalidateDriveQuickPreviewForCompany(companyFolderId);
+    showToast(`Validades padrão restauradas para ${companyName}. Reavaliando somente esta empreiteira.`);
+    void refreshDriveCompanyAfterConfigChange(companyFolderId);
   } catch (error) { reportApiError(error); }
 }
 
@@ -1736,7 +1752,7 @@ async function loadDriveDocumentFolderStatuses(employeeFolderId, folderIds) {
     for (let offset = 0; offset < foldersToReview.length; offset += 50) chunks.push(foldersToReview.slice(offset, offset + 50));
     const results = [];
     for (const ids of chunks) {
-      results.push(await apiRequest(`/drive/folder-validity?folderIds=${encodeURIComponent(ids.join(','))}&allowedRootId=${encodeURIComponent(allowedRootId)}&today=${encodeURIComponent(todayISO())}`));
+      results.push(await apiRequest(`/drive/folder-validity?folderIds=${encodeURIComponent(ids.join(','))}&allowedRootId=${encodeURIComponent(allowedRootId)}&companyFolderId=${encodeURIComponent(driveCompanyView.companyFolderId || '')}&today=${encodeURIComponent(todayISO())}`));
     }
     if (driveCompanyView.folderId !== employeeFolderId || driveCompanyView.driveEmployee?.id !== employeeFolderId) return;
     driveCompanyView.documentFolderStatuses = Object.fromEntries(results.flatMap((result) => (result.folders || []).map((folder) => [folder.folderId, folder])));
@@ -1758,7 +1774,7 @@ async function loadDriveEmployeeFolderStatuses(folderId) {
   render();
   try {
     const allowedRootId = driveCompanyView.permittedFolderRootId || folderId;
-    const result = await apiRequest(`/drive/employee-folder-statuses?folderId=${encodeURIComponent(folderId)}&allowedRootId=${encodeURIComponent(allowedRootId)}&today=${encodeURIComponent(todayISO())}`);
+    const result = await apiRequest(`/drive/employee-folder-statuses?folderId=${encodeURIComponent(folderId)}&allowedRootId=${encodeURIComponent(allowedRootId)}&companyFolderId=${encodeURIComponent(driveCompanyView.companyFolderId || '')}&today=${encodeURIComponent(todayISO())}`);
     if (driveCompanyView.folderId !== folderId || driveCompanyView.employeeListFolderId !== folderId) return;
     driveCompanyView.employeeFolderStatuses = Object.fromEntries((result.employees || []).map((employee) => [employee.id, employee]));
   } catch {
@@ -1867,6 +1883,13 @@ function invalidateDriveEmployeeDirectory() {
   driveEmployeeDirectory.generation += 1;
   driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', companyFolderIdsKey: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityDate: '', validityErrors: [], generation: driveEmployeeDirectory.generation };
   if (page === 'employees') render();
+}
+
+function invalidateDriveQuickPreviewForCompany(companyFolderId) {
+  const suffix = `:${companyFolderId}`;
+  for (const key of driveQuickPreviewCache.keys()) {
+    if (key.endsWith(suffix)) driveQuickPreviewCache.delete(key);
+  }
 }
 
 function openDriveDirectoryEmployee(directoryKey, quick = false) {

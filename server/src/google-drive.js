@@ -143,7 +143,13 @@ const DEFAULT_VALIDITY_RULES = [
   { name: 'Termo de Uniforme', number: '5', months: 12 }, { name: 'NR18', number: '8', months: 12 },
   { name: 'Outras', number: 'N/A', months: 24 },
 ];
-async function loadValidityRules() {
+async function loadValidityRules(contractorFolderId = '') {
+  if (contractorFolderId) {
+    const { rows: [contractorRow] } = await pool.query(
+      'SELECT rules FROM google_drive_contractor_validity_rules WHERE contractor_folder_id=$1', [contractorFolderId],
+    );
+    if (contractorRow?.rules) return contractorRow.rules;
+  }
   const { rows: [row] } = await pool.query('SELECT rules FROM drive_document_validity_rules WHERE id=true');
   return row?.rules || DEFAULT_VALIDITY_RULES;
 }
@@ -244,8 +250,7 @@ function addValidityMonths(isoDate, months) {
   return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
 }
 
-async function summarizeDriveDocumentFolder(accessToken, folderId, today) {
-  const rules = await loadValidityRules();
+async function summarizeDriveDocumentFolder(accessToken, folderId, today, rules) {
   const selectedFolder = await getDriveFile(accessToken, folderId);
   const prefix = String(selectedFolder.name || '').match(/^(\d+)/)?.[1];
   const matchedRule = rules.find((rule) => rule.number !== 'N/A' && String(rule.number) === prefix);
@@ -329,13 +334,27 @@ async function assertFolderReadableForUser(user, accessToken, folderId, allowedR
 }
 
 export function registerGoogleDriveRoutes(app, asyncRoute) {
-  app.get('/api/drive/validity-rules', asyncRoute(async (_req, res) => {
+  app.get('/api/drive/validity-rules', asyncRoute(async (req, res) => {
+    const contractorFolderId = String(req.query.companyFolderId || '');
+    if (contractorFolderId && (contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId))) {
+      throw Object.assign(new Error('Empreiteira inválida para consultar as validades.'), { status: 400, expose: true });
+    }
     res.set('Cache-Control', 'no-store');
-    res.json({ rules: await loadValidityRules() });
+    res.json({ rules: await loadValidityRules(contractorFolderId) });
   }));
 
   app.put('/api/drive/validity-rules', asyncRoute(async (req, res) => {
     if (!['admin', 'manager'].includes(req.user?.role)) return res.status(403).json({ error: 'Somente administradores e gestores podem configurar validades.' });
+    const contractorFolderId = String(req.body?.companyFolderId || '');
+    if (!contractorFolderId || contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId)) {
+      throw Object.assign(new Error('Empreiteira inválida para configurar as validades.'), { status: 400, expose: true });
+    }
+    if (req.user?.role === 'manager') {
+      const directory = await getContractorDirectory(await getAccessToken());
+      if (![...directory.active, ...directory.archived].some((folder) => folder.id === contractorFolderId)) {
+        throw Object.assign(new Error('Empreiteira inválida para configuração.'), { status: 403, expose: true });
+      }
+    }
     const rules = req.body?.rules;
     const validMonths = [0, 1, 3, 6, 12, 18, 24];
     if (!Array.isArray(rules) || rules.length !== DEFAULT_VALIDITY_RULES.length
@@ -345,17 +364,29 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     }
     const normalized = rules.map((rule) => ({ name: String(rule.name), number: String(rule.number).toUpperCase(), months: Number(rule.months) }));
     const { rows: [saved] } = await pool.query(
-      `INSERT INTO drive_document_validity_rules(id,rules,updated_at) VALUES(true,$1::jsonb,now())
-       ON CONFLICT(id) DO UPDATE SET rules=EXCLUDED.rules,updated_at=now() RETURNING rules`, [JSON.stringify(normalized)],
+      `INSERT INTO google_drive_contractor_validity_rules(contractor_folder_id,rules,updated_at)
+       VALUES($1,$2::jsonb,now()) ON CONFLICT(contractor_folder_id) DO UPDATE SET
+       rules=EXCLUDED.rules,updated_at=now() RETURNING rules`, [contractorFolderId, JSON.stringify(normalized)],
     );
     res.json({ rules: saved.rules });
   }));
 
   app.post('/api/drive/validity-rules/reset', asyncRoute(async (req, res) => {
     if (!['admin', 'manager'].includes(req.user?.role)) return res.status(403).json({ error: 'Somente administradores e gestores podem restaurar as validades.' });
+    const contractorFolderId = String(req.body?.companyFolderId || '');
+    if (!contractorFolderId || contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId)) {
+      throw Object.assign(new Error('Empreiteira inválida para restaurar as validades.'), { status: 400, expose: true });
+    }
+    if (req.user?.role === 'manager') {
+      const directory = await getContractorDirectory(await getAccessToken());
+      if (![...directory.active, ...directory.archived].some((folder) => folder.id === contractorFolderId)) {
+        throw Object.assign(new Error('Empreiteira inválida para configuração.'), { status: 403, expose: true });
+      }
+    }
     const { rows: [saved] } = await pool.query(
-      `INSERT INTO drive_document_validity_rules(id,rules,updated_at) VALUES(true,$1::jsonb,now())
-       ON CONFLICT(id) DO UPDATE SET rules=EXCLUDED.rules,updated_at=now() RETURNING rules`, [JSON.stringify(DEFAULT_VALIDITY_RULES)],
+      `INSERT INTO google_drive_contractor_validity_rules(contractor_folder_id,rules,updated_at)
+       VALUES($1,$2::jsonb,now()) ON CONFLICT(contractor_folder_id) DO UPDATE SET
+       rules=EXCLUDED.rules,updated_at=now() RETURNING rules`, [contractorFolderId, JSON.stringify(DEFAULT_VALIDITY_RULES)],
     );
     res.json({ rules: saved.rules });
   }));
@@ -470,7 +501,8 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       throw Object.assign(new Error('Data de referência inválida.'), { status: 400, expose: true });
     }
     await assertFolderReadableForUser(req.user, accessToken, folderId, allowedRootId);
-    const employees = await summarizeEmployeeFolders(accessToken, folderId, today, await loadValidityRules());
+    const contractorFolderId = String(req.query.companyFolderId || '');
+    const employees = await summarizeEmployeeFolders(accessToken, folderId, today, await loadValidityRules(contractorFolderId));
     res.set('Cache-Control', 'no-store');
     res.json({ employees });
   }));
@@ -487,7 +519,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       throw Object.assign(new Error('Data de referência inválida.'), { status: 400, expose: true });
     }
     const summaries = [];
-    const validityRules = await loadValidityRules();
+    const validityRules = await loadValidityRules(String(req.query.companyFolderId || ''));
     for (let offset = 0; offset < folderIds.length; offset += 6) {
       const batch = folderIds.slice(offset, offset + 6);
       summaries.push(...await Promise.all(batch.map(async (folderId) => {
@@ -525,7 +557,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const summary = { configuredRoots: roots.length, expectedRoots, employees: 0, files: 0, valid: 0, invalid: 0, noDate: 0, ignoredFolders: 0, failedRoots: 0, complete: true };
     for (const root of roots) {
       try {
-        const employees = await summarizeEmployeeFolders(accessToken, root.folderId, today, await loadValidityRules());
+        const employees = await summarizeEmployeeFolders(accessToken, root.folderId, today, await loadValidityRules(contractorFolderId));
         for (const employee of employees) {
           summary.employees += 1;
           summary.files += employee.files;
@@ -646,7 +678,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       const results = await Promise.all(roots.slice(offset, offset + 2).map(async (root) => {
         try {
           await assertFolderReadableForUser(req.user, accessToken, root.employeeRootFolderId, root.employeeRootFolderId);
-          return { root, employees: await summarizeEmployeeFolders(accessToken, root.employeeRootFolderId, today, await loadValidityRules()) };
+          return { root, employees: await summarizeEmployeeFolders(accessToken, root.employeeRootFolderId, today, await loadValidityRules(root.companyFolderId)) };
         } catch (error) {
           return { root, error: error.message || 'Não foi possível validar esta pasta.' };
         }
