@@ -1206,7 +1206,7 @@ function renderDriveCompanyConfigPage() {
   const rows = [...folders.map((folder) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▰</span><span class="record-person-copy"><strong>${escapeHtml(folder.name || 'Pasta sem nome')}</strong><small>Pasta do Drive · somente consulta</small></span></div><div class="access-options"><button class="row-access-button full" data-action="drive-company-open-folder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name || 'Pasta')}">Abrir pasta</button>${driveFolderLink(folder.id)}</div></article>`), ...files.map((file) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▤</span><span class="record-person-copy"><strong>${escapeHtml(file.name || 'Arquivo sem nome')}</strong><small>${escapeHtml(file.mimeType || 'Arquivo')}</small></span></div><div class="access-options">${file.webViewLink ? `<a class="row-access-button full" href="${escapeHtml(file.webViewLink)}" target="_blank" rel="noopener noreferrer">Abrir arquivo no Drive</a>` : ''}</div></article>`)].join('');
   const validityRules = driveValidityRules;
   const validityOptions = [[0, 'N/A'], [1, '1 mês'], [3, '3 meses'], [6, '6 meses'], [12, '1 ano'], [18, '1.5 anos'], [24, '2 anos']];
-  const validitySection = `<section class="surface record-section"><div class="section-heading"><div><h2>Validades</h2><p>Configure o prefixo numérico de cada pasta de documento e o prazo usado na análise.</p></div><div class="section-heading-actions"><button class="button button-light" data-action="reset-drive-validity-rules">Restaurar padrões</button><button class="button button-primary" data-action="save-drive-validity-rules" ${validityRules.length ? '' : 'disabled'}>Salvar validades</button></div></div><div class="drive-validity-rules">${validityRules.map((rule,index)=>`<div class="drive-validity-rule"><strong>${escapeHtml(rule.name)}</strong><label>Número<input data-validity-number="${index}" value="${escapeHtml(rule.number)}" maxlength="3"></label><label>Validade <input type="range" min="0" max="6" step="1" value="${validityOptions.findIndex(([months])=>months===Number(rule.months))}" data-validity-months="${index}"><span data-validity-label="${index}">${validityOptions.find(([months])=>months===Number(rule.months))?.[1]||'2 anos'}</span></label></div>`).join('')}</div></section>`;
+  const validitySection = `<section class="surface record-section"><div class="section-heading"><div><h2>Validades</h2><p>Configure o prefixo numérico de cada pasta de documento e o prazo usado na análise.</p></div><div class="section-heading-actions"><button class="button button-light" data-action="reset-drive-validity-rules">Restaurar padrões</button><button class="button button-primary" data-action="save-drive-validity-rules" ${validityRules.length ? '' : 'disabled'}>Salvar validades</button></div></div><div class="drive-validity-rules">${validityRules.map((rule,index)=>`<div class="drive-validity-rule"><strong>${escapeHtml(rule.name)}</strong><div class="drive-validity-number"><label>Número<input type="number" min="0" max="999" step="1" data-validity-number="${index}" value="${rule.number === 'N/A' ? '' : escapeHtml(rule.number)}" ${rule.number === 'N/A' ? 'disabled' : ''}></label><label class="drive-validity-na"><input type="checkbox" data-validity-na="${index}" ${rule.number === 'N/A' ? 'checked' : ''}><span>N/A</span></label></div><label>Validade <input type="range" min="0" max="6" step="1" value="${validityOptions.findIndex(([months])=>months===Number(rule.months))}" data-validity-months="${index}"><span data-validity-label="${index}">${validityOptions.find(([months])=>months===Number(rule.months))?.[1]||'2 anos'}</span></label></div>`).join('')}</div></section>`;
   const workCards = Array.from({ length: Number(driveCompanyView.assignments.workCount) || 1 }, (_, offset) => {
     const index = offset + 1;
     const work = driveCompanyView.assignments.workFolders?.find((item) => Number(item.index) === index);
@@ -1570,11 +1570,16 @@ async function loadDriveEmployeeFolderAssignments(contractorFolderId = driveComp
 
 async function saveDriveValidityRules() {
   const labels = [0, 1, 3, 6, 12, 18, 24];
-  const rules = driveValidityRules.map((rule, index) => ({
-    ...rule,
-    number: document.querySelector(`[data-validity-number="${index}"]`)?.value.trim().toUpperCase() || 'N/A',
-    months: labels[Number(document.querySelector(`[data-validity-months="${index}"]`)?.value)] ?? 24,
-  }));
+  const rules = driveValidityRules.map((rule, index) => {
+    const numberInput = document.querySelector(`[data-validity-number="${index}"]`);
+    const useNa = document.querySelector(`[data-validity-na="${index}"]`)?.checked;
+    return {
+      ...rule,
+      number: useNa ? 'N/A' : numberInput?.value.trim() || '',
+      months: labels[Number(document.querySelector(`[data-validity-months="${index}"]`)?.value)] ?? 24,
+    };
+  });
+  if (rules.some((rule) => rule.number === '')) return showToast('Informe o número do documento ou marque N/A.');
   try {
     const companyFolderId = driveCompanyView.companyFolderId;
     const companyName = driveCompanyView.companyName;
@@ -2021,6 +2026,14 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('change', (event) => {
   const target = event.target;
+  if (target.matches('[data-validity-na]')) {
+    const numberInput = document.querySelector(`[data-validity-number="${target.dataset.validityNa}"]`);
+    if (numberInput) {
+      numberInput.disabled = target.checked;
+      if (!target.checked) numberInput.focus();
+    }
+    return;
+  }
   if (target.matches('[data-ignore-company]')) {
     target.disabled = true;
     saveCompanyIgnore(target, target.checked).finally(() => { target.disabled = false; });
