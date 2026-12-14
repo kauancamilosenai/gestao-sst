@@ -5,6 +5,13 @@ const API_BASE = '/api';
 const currentRole = document.body.dataset.userRole || 'viewer';
 const isAdmin = currentRole === 'admin';
 const canManageRecords = isAdmin || currentRole === 'manager';
+const DEFAULT_DRIVE_VALIDITY_RULES = [
+  { name: 'Ficha Registro', number: '1', months: 0 }, { name: 'Ordem de Serviço', number: '2', months: 12 },
+  { name: 'ASO', number: '3', months: 12 }, { name: 'Ficha de EPI', number: '4', months: 6 },
+  { name: 'Termo de Uniforme', number: '5', months: 12 }, { name: 'NR18', number: '8', months: 12 },
+  { name: 'Outras', number: 'N/A', months: 24 },
+];
+let driveValidityRules = DEFAULT_DRIVE_VALIDITY_RULES.map((rule) => ({ ...rule }));
 
 const todayISO = () => {
   const now = new Date();
@@ -1197,6 +1204,9 @@ function renderDriveCompanyConfigPage() {
   const files = (driveCompanyView.entries || []).filter((entry) => entry.mimeType !== 'application/vnd.google-apps.folder');
   const path = [...driveCompanyView.folderTrail.map((item) => item.name), driveCompanyView.folderName].filter(Boolean).join(' / ');
   const rows = [...folders.map((folder) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▰</span><span class="record-person-copy"><strong>${escapeHtml(folder.name || 'Pasta sem nome')}</strong><small>Pasta do Drive · somente consulta</small></span></div><div class="access-options"><button class="row-access-button full" data-action="drive-company-open-folder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name || 'Pasta')}">Abrir pasta</button>${driveFolderLink(folder.id)}</div></article>`), ...files.map((file) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▤</span><span class="record-person-copy"><strong>${escapeHtml(file.name || 'Arquivo sem nome')}</strong><small>${escapeHtml(file.mimeType || 'Arquivo')}</small></span></div><div class="access-options">${file.webViewLink ? `<a class="row-access-button full" href="${escapeHtml(file.webViewLink)}" target="_blank" rel="noopener noreferrer">Abrir arquivo no Drive</a>` : ''}</div></article>`)].join('');
+  const validityRules = driveValidityRules;
+  const validityOptions = [[0, 'N/A'], [1, '1 mês'], [3, '3 meses'], [6, '6 meses'], [12, '1 ano'], [18, '1.5 anos'], [24, '2 anos']];
+  const validitySection = `<section class="surface record-section"><div class="section-heading"><div><h2>Validades</h2><p>Configure o prefixo numérico de cada pasta de documento e o prazo usado na análise.</p></div><button class="button button-primary" data-action="save-drive-validity-rules" ${validityRules.length ? '' : 'disabled'}>Salvar validades</button></div><div class="drive-validity-rules">${validityRules.map((rule,index)=>`<div class="drive-validity-rule"><strong>${escapeHtml(rule.name)}</strong><label>Número<input data-validity-number="${index}" value="${escapeHtml(rule.number)}" maxlength="3"></label><label>Validade <input type="range" min="0" max="6" step="1" value="${validityOptions.findIndex(([months])=>months===Number(rule.months))}" data-validity-months="${index}"><span data-validity-label="${index}">${validityOptions.find(([months])=>months===Number(rule.months))?.[1]||'2 anos'}</span></label></div>`).join('')}</div></section>`;
   const workCards = Array.from({ length: Number(driveCompanyView.assignments.workCount) || 1 }, (_, offset) => {
     const index = offset + 1;
     const work = driveCompanyView.assignments.workFolders?.find((item) => Number(item.index) === index);
@@ -1205,6 +1215,7 @@ function renderDriveCompanyConfigPage() {
   return `<div class="record-page"><div class="record-toolbar"><button class="text-button" data-action="close-drive-company-config">← Voltar para empreiteira</button>${driveFolderLink(driveCompanyView.folderId, '↗ Abrir pasta atual no Drive', 'button button-light')}<span class="pill active">Configuração · administrador e gestor</span></div>
     <section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveCompanyView.companyName)}</span><div class="record-identity"><span class="eyebrow">CONFIGURAR EMPREITEIRA</span><h2>${escapeHtml(driveCompanyView.companyName)}</h2><p>Configure as obras e selecione, dentro de cada uma, as pastas de funcionários ativos, desligados e PJ.</p><small class="record-author">A configuração será compartilhada com a equipe. O Drive não será alterado.</small></div></section>
     ${canManageRecords ? `<section class="surface record-section ignore-company-section"><div><h2>Ignorar empreiteira</h2><p>Se ativada, ela aparece na aba “Ignoradas” e não participa da verificação da documentação.</p></div>${renderIgnoreCompanySwitch(driveCompanyView.assignments.ignored ?? driveCompanyView.ignored, 'drive', driveCompanyView.companyFolderId, driveCompanyView.companyFolderId)}</section>` : ''}
+    ${validitySection}
     <section class="surface record-section drive-folder-assignment"><div class="section-heading"><div><h2>Obras da empreiteira</h2><p>Escolha uma pasta para cada obra. Depois, navegue dentro dela e selecione as pastas dos funcionários.</p></div><span class="pill active">De 1 a 4 obras</span></div><div class="section-tabs drive-work-count" role="group" aria-label="Quantidade de obras">${[1, 2, 3, 4].map((count) => `<button type="button" class="${Number(driveCompanyView.assignments.workCount || 1) === count ? 'active' : ''}" data-action="set-drive-work-count" data-value="${count}" aria-pressed="${Number(driveCompanyView.assignments.workCount || 1) === count}">${count} ${count === 1 ? 'obra' : 'obras'}</button>`).join('')}</div><p class="settings-note drive-current-path">Pasta atual no Drive: <strong>${escapeHtml(path || driveCompanyView.companyName)}</strong></p><div class="drive-assignment-grid">${workCards}</div></section>
     <section class="surface record-section"><div class="section-heading"><div><h2>Pastas e arquivos do Drive</h2><p>Abra as pastas até chegar à pasta dos funcionários.</p></div>${driveCompanyView.folderTrail.length ? '<button class="button button-light" data-action="drive-company-back">← Voltar uma pasta</button>' : ''}</div>${driveCompanyView.loading ? '<div class="no-data"><strong>Carregando conteúdo do Drive…</strong></div>' : driveCompanyView.error ? `<div class="no-data"><strong>Não foi possível carregar esta pasta</strong><small>${escapeHtml(driveCompanyView.error)}</small></div>` : `<div class="record-people">${rows || '<div class="no-data"><strong>Nenhuma pasta ou arquivo nesta etapa</strong></div>'}</div>`}</section>
   </div>`;
@@ -1502,6 +1513,7 @@ function openDriveCompanyConfig() {
   driveCompanyView.loading = true;
   driveCompanyView.error = '';
   render();
+  apiRequest('/drive/validity-rules').then((result) => { driveValidityRules = result.rules || DEFAULT_DRIVE_VALIDITY_RULES; render(); }).catch(reportApiError);
   loadDriveCompanyContents(driveCompanyView.companyFolderId);
 }
 
@@ -1548,6 +1560,22 @@ async function loadDriveEmployeeFolderAssignments(contractorFolderId = driveComp
     }
     render();
   }
+}
+
+async function saveDriveValidityRules() {
+  const labels = [0, 1, 3, 6, 12, 18, 24];
+  const rules = driveValidityRules.map((rule, index) => ({
+    ...rule,
+    number: document.querySelector(`[data-validity-number="${index}"]`)?.value.trim().toUpperCase() || 'N/A',
+    months: labels[Number(document.querySelector(`[data-validity-months="${index}"]`)?.value)] ?? 24,
+  }));
+  try {
+    const result = await apiRequest('/drive/validity-rules', { method: 'PUT', body: { rules } });
+    driveValidityRules = result.rules;
+    invalidateDriveEmployeeDirectory();
+    render();
+    showToast('Validades salvas. A análise usará as novas regras na próxima consulta.');
+  } catch (error) { reportApiError(error); }
 }
 
 async function saveDriveWorkCount(workCount) {
@@ -1883,6 +1911,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'open-drive-company') openDriveCompanyFolder(id, value, button.dataset.parentId, button.dataset.archive === 'true');
   else if (action === 'revalidate-drive-company') revalidateDriveCompany(id);
   else if (action === 'configure-drive-company' && canManageRecords) openDriveCompanyConfig();
+  else if (action === 'save-drive-validity-rules' && canManageRecords) saveDriveValidityRules();
   else if (action === 'close-drive-company-config' && canManageRecords) closeDriveCompanyConfig();
   else if (action === 'drive-company-list-back') closeDriveCompanyPage();
   else if (action === 'drive-company-open-folder') openDriveCompanySubfolder(id, value);
@@ -2003,6 +2032,12 @@ document.addEventListener('change', (event) => {
 
 document.addEventListener('input', (event) => {
   const target = event.target;
+  if (target.matches('[data-validity-months]')) {
+    const labels = ['N/A', '1 mês', '3 meses', '6 meses', '1 ano', '1.5 anos', '2 anos'];
+    const label = document.querySelector(`[data-validity-label="${target.dataset.validityMonths}"]`);
+    if (label) label.textContent = labels[Number(target.value)] || '2 anos';
+    return;
+  }
   if (target.matches('[data-expiry-draft]')) { expiryDrafts[target.dataset.expiryDraft] = target.value; return; }
   if (!target.matches('[data-filter="employee-search"], [data-filter="company-search"]')) return;
   const key = target.dataset.filter;

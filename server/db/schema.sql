@@ -1,5 +1,11 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
+CREATE TABLE IF NOT EXISTS drive_document_validity_rules (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  rules jsonb NOT NULL DEFAULT '[{"name":"Ficha Registro","number":"1","months":0},{"name":"Ordem de Serviço","number":"2","months":12},{"name":"ASO","number":"3","months":12},{"name":"Ficha de EPI","number":"4","months":6},{"name":"Termo de Uniforme","number":"5","months":12},{"name":"NR18","number":"8","months":12},{"name":"Outras","number":"N/A","months":24}]'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS app_users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email text NOT NULL,

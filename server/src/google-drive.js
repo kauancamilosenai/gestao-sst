@@ -137,6 +137,17 @@ function addTwoYears(isoDate) {
   return `${year + 2}-${String(month).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
 }
 
+const DEFAULT_VALIDITY_RULES = [
+  { name: 'Ficha Registro', number: '1', months: 0 }, { name: 'Ordem de Serviço', number: '2', months: 12 },
+  { name: 'ASO', number: '3', months: 12 }, { name: 'Ficha de EPI', number: '4', months: 6 },
+  { name: 'Termo de Uniforme', number: '5', months: 12 }, { name: 'NR18', number: '8', months: 12 },
+  { name: 'Outras', number: 'N/A', months: 24 },
+];
+async function loadValidityRules() {
+  const { rows: [row] } = await pool.query('SELECT rules FROM drive_document_validity_rules WHERE id=true');
+  return row?.rules || DEFAULT_VALIDITY_RULES;
+}
+
 function addTwoMonths(isoDate) {
   const [year, month, day] = isoDate.split('-').map(Number);
   const target = new Date(Date.UTC(year, month + 1, 1));
@@ -144,7 +155,7 @@ function addTwoMonths(isoDate) {
   return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
 }
 
-async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today) {
+async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today, rules = DEFAULT_VALIDITY_RULES) {
   const employees = (await listChildFolders(accessToken, employeeRootFolderId)).map((folder) => ({
     id: folder.id, name: folder.name, files: 0, documents: 0, valid: 0, invalid: 0, expired: 0, expiring: 0, noDate: 0, ignoredFolders: 0, registrationFolderFound: false, registrationFiles: 0, complete: true,
   }));
@@ -166,10 +177,12 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
             summary.ignoredFolders += 1;
             continue;
           }
-          const registrationFolder = folder.depth === 0 && isExactlyOneNumberedFolder(entry.name);
+          const prefix = String(entry.name || '').match(/^(\d+)/)?.[1];
+          const folderRule = rules.find((rule) => rule.number !== 'N/A' && String(rule.number) === prefix);
+          const registrationFolder = folder.depth === 0 && folderRule?.months === 0;
           if (registrationFolder) summary.registrationFolderFound = true;
           const documentFolderId = folder.depth === 0 ? entry.id : folder.documentFolderId;
-          if (folder.depth === 0) documentFoldersByEmployee.get(folder.employeeId).set(entry.id, { registrationFolder, files: 0 });
+          if (folder.depth === 0) documentFoldersByEmployee.get(folder.employeeId).set(entry.id, { registrationFolder, files: 0, name: entry.name });
           if (folder.depth >= 19 || visited + pending.length >= 2000) summary.complete = false;
           else pending.push({ folderId: entry.id, employeeId: folder.employeeId, depth: folder.depth + 1, registrationFolder: folder.registrationFolder || registrationFolder, documentFolderId });
           continue;
@@ -187,8 +200,12 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
         const documentType = dateDetails?.documentType
           || String(entry.name || '').replace(/\.[^.]+$/, '').replace(/[._\-]+/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase('pt-BR')
           || 'documento sem tipo';
+        const docFolder = folder.documentFolderId ? documentFoldersByEmployee.get(folder.employeeId).get(folder.documentFolderId) : null;
+        const prefix = String(docFolder?.name || '').match(/^(\d+)/)?.[1];
+        const rule = rules.find((item) => item.number !== 'N/A' && String(item.number) === prefix)
+          || rules.find((item) => item.name === 'Outras');
         const candidates = documentsByEmployee.get(folder.employeeId).get(documentType) || [];
-        candidates.push({ name: entry.name, issueDate: dateDetails?.issueDate || null });
+        candidates.push({ name: entry.name, issueDate: dateDetails?.issueDate || null, months: Number(rule?.months ?? 24) });
         documentsByEmployee.get(folder.employeeId).set(documentType, candidates);
       }
     }
@@ -209,7 +226,7 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
       const latest = dated[0];
       if (!latest) employee.noDate += 1;
       else {
-        const expiresOn = addTwoYears(latest.issueDate);
+        const expiresOn = addValidityMonths(latest.issueDate, latest.months);
         if (expiresOn < today) { employee.invalid += 1; employee.expired += 1; }
         else if (expiresOn <= addTwoMonths(today)) employee.expiring += 1;
         else employee.valid += 1;
@@ -219,12 +236,23 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
   return employees;
 }
 
+function addValidityMonths(isoDate, months) {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  if (months === 0) return isoDate;
+  const target = new Date(Date.UTC(year, month - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+}
+
 async function summarizeDriveDocumentFolder(accessToken, folderId, today) {
+  const rules = await loadValidityRules();
   const selectedFolder = await getDriveFile(accessToken, folderId);
-  if (!/^\d/.test(String(selectedFolder.name || ''))) {
+  const prefix = String(selectedFolder.name || '').match(/^(\d+)/)?.[1];
+  const matchedRule = rules.find((rule) => rule.number !== 'N/A' && String(rule.number) === prefix);
+  if (!matchedRule && !/^\d/.test(String(selectedFolder.name || ''))) {
     return { folderId, files: 0, noDateFiles: 0, complete: true, latestDate: null, expiresOn: null, status: 'ignored', latestFileName: null };
   }
-  const registrationFolder = isExactlyOneNumberedFolder(selectedFolder.name);
+  const registrationFolder = matchedRule?.months === 0;
   const pending = [{ folderId, depth: 0 }];
   const visited = new Set();
   let latest = null;
@@ -256,9 +284,9 @@ async function summarizeDriveDocumentFolder(accessToken, folderId, today) {
   return {
     folderId, files, noDateFiles, complete, rule: registrationFolder ? 'presence' : 'latest-date',
     latestDate: latest?.issueDate || null,
-    expiresOn: latest ? addTwoYears(latest.issueDate) : null,
+    expiresOn: latest ? addValidityMonths(latest.issueDate, matchedRule?.months ?? rules.find((rule) => rule.name === 'Outras')?.months ?? 24) : null,
     status: registrationFolder ? (files ? 'valid' : 'expired') : latest
-      ? (noDateFiles ? 'review' : addTwoYears(latest.issueDate) < today ? 'expired' : 'valid')
+      ? (noDateFiles ? 'review' : addValidityMonths(latest.issueDate, matchedRule?.months ?? rules.find((rule) => rule.name === 'Outras')?.months ?? 24) < today ? 'expired' : 'valid')
       : (files ? 'no-date' : 'empty'),
     latestFileName: latest?.name || null,
   };
@@ -301,6 +329,28 @@ async function assertFolderReadableForUser(user, accessToken, folderId, allowedR
 }
 
 export function registerGoogleDriveRoutes(app, asyncRoute) {
+  app.get('/api/drive/validity-rules', asyncRoute(async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ rules: await loadValidityRules() });
+  }));
+
+  app.put('/api/drive/validity-rules', asyncRoute(async (req, res) => {
+    if (!['admin', 'manager'].includes(req.user?.role)) return res.status(403).json({ error: 'Somente administradores e gestores podem configurar validades.' });
+    const rules = req.body?.rules;
+    const validMonths = [0, 1, 3, 6, 12, 18, 24];
+    if (!Array.isArray(rules) || rules.length !== DEFAULT_VALIDITY_RULES.length
+      || rules.some((rule, index) => !rule || String(rule.name) !== DEFAULT_VALIDITY_RULES[index].name
+        || !(rule.number === 'N/A' || /^\d{1,3}$/.test(String(rule.number))) || !validMonths.includes(Number(rule.months)))) {
+      throw Object.assign(new Error('Configuração de validade inválida.'), { status: 400, expose: true });
+    }
+    const normalized = rules.map((rule) => ({ name: String(rule.name), number: String(rule.number).toUpperCase(), months: Number(rule.months) }));
+    const { rows: [saved] } = await pool.query(
+      `INSERT INTO drive_document_validity_rules(id,rules,updated_at) VALUES(true,$1::jsonb,now())
+       ON CONFLICT(id) DO UPDATE SET rules=EXCLUDED.rules,updated_at=now() RETURNING rules`, [JSON.stringify(normalized)],
+    );
+    res.json({ rules: saved.rules });
+  }));
+
   // OAuth callback is intentionally handled before the app's session middleware:
   // Google returns here without our application cookie. A one-use state binds it
   // to the administrator who initiated the connection.
@@ -411,7 +461,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       throw Object.assign(new Error('Data de referência inválida.'), { status: 400, expose: true });
     }
     await assertFolderReadableForUser(req.user, accessToken, folderId, allowedRootId);
-    const employees = await summarizeEmployeeFolders(accessToken, folderId, today);
+    const employees = await summarizeEmployeeFolders(accessToken, folderId, today, await loadValidityRules());
     res.set('Cache-Control', 'no-store');
     res.json({ employees });
   }));
@@ -428,11 +478,12 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       throw Object.assign(new Error('Data de referência inválida.'), { status: 400, expose: true });
     }
     const summaries = [];
+    const validityRules = await loadValidityRules();
     for (let offset = 0; offset < folderIds.length; offset += 6) {
       const batch = folderIds.slice(offset, offset + 6);
       summaries.push(...await Promise.all(batch.map(async (folderId) => {
         await assertFolderReadableForUser(req.user, accessToken, folderId, allowedRootId);
-        return summarizeDriveDocumentFolder(accessToken, folderId, today);
+        return summarizeDriveDocumentFolder(accessToken, folderId, today, validityRules);
       })));
     }
     res.set('Cache-Control', 'no-store');
@@ -465,7 +516,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const summary = { configuredRoots: roots.length, expectedRoots, employees: 0, files: 0, valid: 0, invalid: 0, noDate: 0, ignoredFolders: 0, failedRoots: 0, complete: true };
     for (const root of roots) {
       try {
-        const employees = await summarizeEmployeeFolders(accessToken, root.folderId, today);
+        const employees = await summarizeEmployeeFolders(accessToken, root.folderId, today, await loadValidityRules());
         for (const employee of employees) {
           summary.employees += 1;
           summary.files += employee.files;
@@ -586,7 +637,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       const results = await Promise.all(roots.slice(offset, offset + 2).map(async (root) => {
         try {
           await assertFolderReadableForUser(req.user, accessToken, root.employeeRootFolderId, root.employeeRootFolderId);
-          return { root, employees: await summarizeEmployeeFolders(accessToken, root.employeeRootFolderId, today) };
+          return { root, employees: await summarizeEmployeeFolders(accessToken, root.employeeRootFolderId, today, await loadValidityRules()) };
         } catch (error) {
           return { root, error: error.message || 'Não foi possível validar esta pasta.' };
         }
