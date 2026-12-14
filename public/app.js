@@ -1206,7 +1206,7 @@ function renderDriveCompanyConfigPage() {
   const rows = [...folders.map((folder) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▰</span><span class="record-person-copy"><strong>${escapeHtml(folder.name || 'Pasta sem nome')}</strong><small>Pasta do Drive · somente consulta</small></span></div><div class="access-options"><button class="row-access-button full" data-action="drive-company-open-folder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name || 'Pasta')}">Abrir pasta</button>${driveFolderLink(folder.id)}</div></article>`), ...files.map((file) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▤</span><span class="record-person-copy"><strong>${escapeHtml(file.name || 'Arquivo sem nome')}</strong><small>${escapeHtml(file.mimeType || 'Arquivo')}</small></span></div><div class="access-options">${file.webViewLink ? `<a class="row-access-button full" href="${escapeHtml(file.webViewLink)}" target="_blank" rel="noopener noreferrer">Abrir arquivo no Drive</a>` : ''}</div></article>`)].join('');
   const validityRules = driveValidityRules;
   const validityOptions = [[0, 'N/A'], [1, '1 mês'], [3, '3 meses'], [6, '6 meses'], [12, '1 ano'], [18, '1.5 anos'], [24, '2 anos']];
-  const validitySection = `<section class="surface record-section"><div class="section-heading"><div><h2>Validades</h2><p>Configure o prefixo numérico de cada pasta de documento e o prazo usado na análise.</p></div><button class="button button-primary" data-action="save-drive-validity-rules" ${validityRules.length ? '' : 'disabled'}>Salvar validades</button></div><div class="drive-validity-rules">${validityRules.map((rule,index)=>`<div class="drive-validity-rule"><strong>${escapeHtml(rule.name)}</strong><label>Número<input data-validity-number="${index}" value="${escapeHtml(rule.number)}" maxlength="3"></label><label>Validade <input type="range" min="0" max="6" step="1" value="${validityOptions.findIndex(([months])=>months===Number(rule.months))}" data-validity-months="${index}"><span data-validity-label="${index}">${validityOptions.find(([months])=>months===Number(rule.months))?.[1]||'2 anos'}</span></label></div>`).join('')}</div></section>`;
+  const validitySection = `<section class="surface record-section"><div class="section-heading"><div><h2>Validades</h2><p>Configure o prefixo numérico de cada pasta de documento e o prazo usado na análise.</p></div><div class="section-heading-actions"><button class="button button-light" data-action="reset-drive-validity-rules">Restaurar padrões</button><button class="button button-primary" data-action="save-drive-validity-rules" ${validityRules.length ? '' : 'disabled'}>Salvar validades</button></div></div><div class="drive-validity-rules">${validityRules.map((rule,index)=>`<div class="drive-validity-rule"><strong>${escapeHtml(rule.name)}</strong><label>Número<input data-validity-number="${index}" value="${escapeHtml(rule.number)}" maxlength="3"></label><label>Validade <input type="range" min="0" max="6" step="1" value="${validityOptions.findIndex(([months])=>months===Number(rule.months))}" data-validity-months="${index}"><span data-validity-label="${index}">${validityOptions.find(([months])=>months===Number(rule.months))?.[1]||'2 anos'}</span></label></div>`).join('')}</div></section>`;
   const workCards = Array.from({ length: Number(driveCompanyView.assignments.workCount) || 1 }, (_, offset) => {
     const index = offset + 1;
     const work = driveCompanyView.assignments.workFolders?.find((item) => Number(item.index) === index);
@@ -1578,6 +1578,17 @@ async function saveDriveValidityRules() {
   } catch (error) { reportApiError(error); }
 }
 
+async function resetDriveValidityRules() {
+  if (!window.confirm('Tem certeza de que deseja restaurar as validades padrão do sistema? Esta ação substituirá as configurações atuais para toda a equipe.')) return;
+  try {
+    const result = await apiRequest('/drive/validity-rules/reset', { method: 'POST' });
+    driveValidityRules = result.rules || DEFAULT_DRIVE_VALIDITY_RULES.map((rule) => ({ ...rule }));
+    invalidateDriveEmployeeDirectory();
+    render();
+    showToast('Validades padrão do sistema restauradas.');
+  } catch (error) { reportApiError(error); }
+}
+
 async function saveDriveWorkCount(workCount) {
   const companyFolderId = driveCompanyView.companyFolderId;
   try {
@@ -1912,6 +1923,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'revalidate-drive-company') revalidateDriveCompany(id);
   else if (action === 'configure-drive-company' && canManageRecords) openDriveCompanyConfig();
   else if (action === 'save-drive-validity-rules' && canManageRecords) saveDriveValidityRules();
+  else if (action === 'reset-drive-validity-rules' && canManageRecords) resetDriveValidityRules();
   else if (action === 'close-drive-company-config' && canManageRecords) closeDriveCompanyConfig();
   else if (action === 'drive-company-list-back') closeDriveCompanyPage();
   else if (action === 'drive-company-open-folder') openDriveCompanySubfolder(id, value);

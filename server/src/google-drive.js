@@ -351,6 +351,15 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     res.json({ rules: saved.rules });
   }));
 
+  app.post('/api/drive/validity-rules/reset', asyncRoute(async (req, res) => {
+    if (!['admin', 'manager'].includes(req.user?.role)) return res.status(403).json({ error: 'Somente administradores e gestores podem restaurar as validades.' });
+    const { rows: [saved] } = await pool.query(
+      `INSERT INTO drive_document_validity_rules(id,rules,updated_at) VALUES(true,$1::jsonb,now())
+       ON CONFLICT(id) DO UPDATE SET rules=EXCLUDED.rules,updated_at=now() RETURNING rules`, [JSON.stringify(DEFAULT_VALIDITY_RULES)],
+    );
+    res.json({ rules: saved.rules });
+  }));
+
   // OAuth callback is intentionally handled before the app's session middleware:
   // Google returns here without our application cookie. A one-use state binds it
   // to the administrator who initiated the connection.
