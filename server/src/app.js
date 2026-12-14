@@ -98,7 +98,7 @@ app.patch('/api/contractors/:id/status', requireRole('admin', 'manager'), asyncR
   res.json(result);
 }));
 
-app.patch('/api/contractors/:id/ignored', requireRole('admin'), asyncRoute(async (req, res) => {
+app.patch('/api/contractors/:id/ignored', requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
   if (typeof req.body?.ignored !== 'boolean') throw bad('Informe se a empreiteira deve ser ignorada.');
   const result = await withTransaction(async (client) => {
     const { rows: [company] } = await client.query(

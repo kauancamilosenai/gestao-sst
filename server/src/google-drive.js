@@ -601,6 +601,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
   }));
 
   app.put('/api/drive/contractor-folders', asyncRoute(async (req, res) => {
+    // Configuration actions in this route are shared by administrators and managers.
     if (!['admin', 'manager'].includes(req.user?.role)) {
       return res.status(403).json({ error: 'Somente administradores e gestores podem configurar essas pastas.' });
     }
@@ -609,10 +610,12 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       throw Object.assign(new Error('Empreiteira do Drive inválida.'), { status: 400, expose: true });
     }
     const { type, folderId } = req.body || {};
+    if (req.user?.role === 'manager') {
+      const directory = await getContractorDirectory(await getAccessToken());
+      const knownCompany = [...directory.active, ...directory.archived].some((folder) => folder.id === contractorFolderId);
+      if (!knownCompany) throw Object.assign(new Error('Empreiteira inválida para configuração.'), { status: 403, expose: true });
+    }
     if (type === 'ignore') {
-      if (req.user?.role !== 'admin') {
-        return res.status(403).json({ error: 'Somente administradores podem ignorar empreiteiras.' });
-      }
       if (typeof req.body.ignored !== 'boolean') throw Object.assign(new Error('Informe se a empreiteira deve ser ignorada.'), { status: 400, expose: true });
       const { rows: [assignment] } = await pool.query(
         `INSERT INTO google_drive_contractor_folders(contractor_folder_id,ignored,updated_by_user_id,updated_at)
@@ -623,11 +626,6 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       );
       res.json(assignment);
       return;
-    }
-    if (req.user?.role === 'manager') {
-      const directory = await getContractorDirectory(await getAccessToken());
-      const knownCompany = [...directory.active, ...directory.archived].some((folder) => folder.id === contractorFolderId);
-      if (!knownCompany) throw Object.assign(new Error('Empreiteira inválida para configuração.'), { status: 403, expose: true });
     }
     if (type === 'work-count') {
       const workCount = Number(req.body.workCount);
