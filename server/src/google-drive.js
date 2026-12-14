@@ -98,6 +98,25 @@ async function listChildFolders(accessToken, parentId) {
   return files.filter((file) => file.mimeType === DRIVE_FOLDER_MIME);
 }
 
+let contractorDirectoryCache = { expiresAt: 0, data: null };
+async function getContractorDirectory(accessToken) {
+  if (contractorDirectoryCache.data && contractorDirectoryCache.expiresAt > Date.now()) return contractorDirectoryCache.data;
+  let parent = null;
+  for (const name of ['*ASSESSORIA EDS', '**EMPRESAS DE ASSESSORIA', 'EMPREITEIRA']) {
+    parent = await findDriveFolder(accessToken, name, parent?.id || null);
+    if (!parent) {
+      throw Object.assign(new Error(`Não encontrei a pasta “${name}” no caminho compartilhado do Drive.`), { status: 404, expose: true });
+    }
+  }
+  const entries = await listChildFolders(accessToken, parent.id);
+  const archive = entries.find((folder) => folder.name?.trim().toLocaleLowerCase('pt-BR') === '*encerradas - assessoria');
+  const active = entries.filter((folder) => folder.id !== archive?.id);
+  const archived = archive ? await listChildFolders(accessToken, archive.id) : [];
+  const data = { contractorRoot: parent, archive, active, archived };
+  contractorDirectoryCache = { data, expiresAt: Date.now() + 30_000 };
+  return data;
+}
+
 function driveFileDateDetails(name = '') {
   const match = String(name).match(/(?:^|[^\d])(\d{4})[.\/_\-\s](\d{1,2})[.\/_\-\s](\d{1,2})(?!\d)|(?:^|[^\d])(\d{1,2})[.\/_\-\s](\d{1,2})[.\/_\-\s](\d{2,4})(?!\d)/);
   if (!match) return null;
@@ -362,7 +381,13 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const folderId = String(req.query.folderId || 'root');
     if (folderId.length > 300 || /[\r\n]/.test(folderId)) throw Object.assign(new Error('Pasta inválida.'), { status: 400, expose: true });
     const sharedWithMe = req.query.sharedWithMe === 'true' && folderId === 'root';
-    if (req.user?.role !== 'admin') {
+    const configCompanyId = String(req.query.configCompanyId || '');
+    if (req.user?.role === 'manager' && configCompanyId) {
+      const directory = await getContractorDirectory(accessToken);
+      const knownCompany = [...directory.active, ...directory.archived].some((folder) => folder.id === configCompanyId);
+      if (!knownCompany) throw Object.assign(new Error('Empreiteira inválida para configuração.'), { status: 403, expose: true });
+      await assertDriveDescendant(accessToken, folderId, configCompanyId);
+    } else if (req.user?.role !== 'admin') {
       if (sharedWithMe || folderId === 'root') {
         throw Object.assign(new Error('A navegação geral do Drive está disponível somente para administradores.'), { status: 403, expose: true });
       }
@@ -461,25 +486,11 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
 
   app.get('/api/drive/contractors', asyncRoute(async (_req, res) => {
     const accessToken = await getAccessToken();
-    let parent = null;
-    for (const name of ['*ASSESSORIA EDS', '**EMPRESAS DE ASSESSORIA', 'EMPREITEIRA']) {
-      parent = await findDriveFolder(accessToken, name, parent?.id || null);
-      if (!parent) {
-        throw Object.assign(new Error(`Não encontrei a pasta “${name}” no caminho compartilhado do Drive.`), { status: 404, expose: true });
-      }
-    }
-
-    const entries = await listChildFolders(accessToken, parent.id);
-    const archive = entries.find((folder) => folder.name?.trim().toLocaleLowerCase('pt-BR') === '*encerradas - assessoria');
-    const active = entries.filter((folder) => folder.id !== archive?.id);
-    let archived = [];
-    if (archive) {
-      archived = await listChildFolders(accessToken, archive.id);
-    }
+    const { contractorRoot, archive, active, archived } = await getContractorDirectory(accessToken);
     const { rows: ignoredRows } = await pool.query('SELECT contractor_folder_id FROM google_drive_contractor_folders WHERE ignored=true');
 
     res.set('Cache-Control', 'no-store');
-    res.json({ contractorRoot: parent, archive, active, archived, ignoredFolderIds: ignoredRows.map((row) => row.contractor_folder_id) });
+    res.json({ contractorRoot, archive, active, archived, ignoredFolderIds: ignoredRows.map((row) => row.contractor_folder_id) });
   }));
 
   app.get('/api/drive/contractor-folders', asyncRoute(async (req, res) => {
@@ -590,8 +601,8 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
   }));
 
   app.put('/api/drive/contractor-folders', asyncRoute(async (req, res) => {
-    if (req.user?.role !== 'admin') {
-      return res.status(403).json({ error: 'Somente administradores podem configurar essas pastas.' });
+    if (!['admin', 'manager'].includes(req.user?.role)) {
+      return res.status(403).json({ error: 'Somente administradores e gestores podem configurar essas pastas.' });
     }
     const contractorFolderId = String(req.body?.companyFolderId || '');
     if (!contractorFolderId || contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId)) {
@@ -599,6 +610,9 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     }
     const { type, folderId } = req.body || {};
     if (type === 'ignore') {
+      if (req.user?.role !== 'admin') {
+        return res.status(403).json({ error: 'Somente administradores podem ignorar empreiteiras.' });
+      }
       if (typeof req.body.ignored !== 'boolean') throw Object.assign(new Error('Informe se a empreiteira deve ser ignorada.'), { status: 400, expose: true });
       const { rows: [assignment] } = await pool.query(
         `INSERT INTO google_drive_contractor_folders(contractor_folder_id,ignored,updated_by_user_id,updated_at)
@@ -609,6 +623,11 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       );
       res.json(assignment);
       return;
+    }
+    if (req.user?.role === 'manager') {
+      const directory = await getContractorDirectory(await getAccessToken());
+      const knownCompany = [...directory.active, ...directory.archived].some((folder) => folder.id === contractorFolderId);
+      if (!knownCompany) throw Object.assign(new Error('Empreiteira inválida para configuração.'), { status: 403, expose: true });
     }
     if (type === 'work-count') {
       const workCount = Number(req.body.workCount);
