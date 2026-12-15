@@ -846,7 +846,7 @@ function renderDashboard() {
     { key: 'invalid', label: 'Inválidos', value: driveDocumentCounts.invalid, color: '#c65b50' },
     { key: 'expiring', label: 'A vencer em até 2 meses', value: expiring, color: '#d19a37' },
     { key: 'ignored', label: 'Ignorados', value: driveDocumentCounts.ignored, color: '#87948a' },
-    { key: 'noFiles', label: 'Sem arquivos', value: driveDocumentCounts.noFiles, color: '#6d8794' },
+    { key: 'noFiles', label: 'Sem arquivos', value: driveDocumentCounts.noFiles, color: '#b8493e' },
   ];
   const validityPieTotal = documentValidityCounts.reduce((sum, item) => sum + item.value, 0);
   const validityPieSvg = renderValidityPieSvg(documentValidityCounts, validityPieTotal);
@@ -1027,6 +1027,12 @@ function renderDriveRevalidateButton(company) {
   return `<button type="button" class="row-access-button revalidate-company-button" data-action="revalidate-drive-company" data-id="${escapeHtml(folderId)}" ${unavailable || revalidating ? 'disabled' : ''}>${label}</button>`;
 }
 
+function matchesEmployeeStatus(status) {
+  if (!employeeFilters.status) return true;
+  if (employeeFilters.status === 'active-pj') return status === 'active' || status === 'pj';
+  return status === employeeFilters.status;
+}
+
 function renderEmployees() {
   const manualEmployees = data.employees.filter((employee) => {
     const search = employeeFilters.search.toLocaleLowerCase('pt-BR');
@@ -1037,7 +1043,7 @@ function renderEmployees() {
       || (employeeFilters.documentState === 'expired' && counts.expired > 0)
       || (employeeFilters.documentState === 'expiring' && counts.expiring > 0)
       || (employeeFilters.documentState === 'missing' && counts.total === 0);
-    return matchSearch && (!employeeFilters.status || employee.status === employeeFilters.status)
+    return matchSearch && matchesEmployeeStatus(employee.status)
       && (!employeeFilters.companyId || employee.companyId === employeeFilters.companyId) && matchState
       && matchesEmployeeValidityFilter(employee);
   }).sort((a, b) => a.fullName.localeCompare(b.fullName, 'pt-BR'));
@@ -1051,7 +1057,7 @@ function renderEmployees() {
       || (Boolean(validity) && employeeFilters.documentState === 'expired' && Number(validity.expired) > 0)
       || (Boolean(validity) && employeeFilters.documentState === 'expiring' && Number(validity.expiring) > 0)
       || (Boolean(validity) && employeeFilters.documentState === 'missing' && Number(validity.files) === 0);
-    return matchSearch && matchCompany && (!employeeFilters.status || employee.status === employeeFilters.status) && matchDocs
+    return matchSearch && matchCompany && matchesEmployeeStatus(employee.status) && matchDocs
       && matchesEmployeeValidityFilter(employee, true);
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   const filtered = [
@@ -1075,7 +1081,7 @@ function renderEmployees() {
     <div class="page-lead"><div><p>Cadastros internos e colaboradores das pastas configuradas no Drive. Itens do Drive são somente para consulta.</p></div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-employee-form">＋ Novo colaborador</button>' : ''}</div>
     ${showEmployeeForm && canManageRecords ? renderEmployeeForm() : ''}
     ${loadingNotice}${errorNotice}${rootErrorsNotice}${validityNotice}${filterNotice}
-    <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="employee-search" value="${escapeHtml(employeeFilters.search)}" placeholder="Nome ou empreiteira…"></label><label class="toolbar-filter"><span>Empreiteiras</span><select data-filter="employee-company"><option value="">Todas as empreiteiras</option>${companiesForTable().map((company) => `<option value="${company.id}" ${employeeFilters.companyId === company.id ? 'selected' : ''}>${escapeHtml(company.name)}</option>`).join('')}</select></label><label class="toolbar-filter"><span>Situação</span><select data-filter="employee-status"><option value="">Ativos, desligados e PJ</option><option value="active" ${employeeFilters.status === 'active' ? 'selected' : ''}>Ativos</option><option value="inactive" ${employeeFilters.status === 'inactive' ? 'selected' : ''}>Desligados</option><option value="pj" ${employeeFilters.status === 'pj' ? 'selected' : ''}>PJ</option></select></label><label class="toolbar-filter"><span>Documentos</span><select data-filter="employee-docs"><option value="">Todos os documentos</option><option value="expired" ${employeeFilters.documentState === 'expired' ? 'selected' : ''}>Com documento vencido</option><option value="expiring" ${employeeFilters.documentState === 'expiring' ? 'selected' : ''}>Perto do vencimento</option><option value="missing" ${employeeFilters.documentState === 'missing' ? 'selected' : ''}>Sem documentos</option></select></label><label class="toolbar-filter"><span>Validação</span><select data-filter="employee-validity"><option value="" ${!employeeFilters.validity ? 'selected' : ''}>Todas as documentações</option><option value="valid" ${employeeFilters.validity === 'valid' ? 'selected' : ''}>Documentações válidas</option><option value="attention" ${employeeFilters.validity === 'attention' ? 'selected' : ''}>Precisam de atenção</option></select></label><span class="results-count">${filtered.length} colaboradores</span></div>
+    <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="employee-search" value="${escapeHtml(employeeFilters.search)}" placeholder="Nome ou empreiteira…"></label><label class="toolbar-filter"><span>Empreiteiras</span><select data-filter="employee-company"><option value="">Todas as empreiteiras</option>${companiesForTable().map((company) => `<option value="${company.id}" ${employeeFilters.companyId === company.id ? 'selected' : ''}>${escapeHtml(company.name)}</option>`).join('')}</select></label><label class="toolbar-filter"><span>Situação</span><select data-filter="employee-status"><option value="">Ativos, desligados e PJ</option><option value="active-pj" ${employeeFilters.status === 'active-pj' ? 'selected' : ''}>Ativos e PJ</option><option value="active" ${employeeFilters.status === 'active' ? 'selected' : ''}>Ativos</option><option value="inactive" ${employeeFilters.status === 'inactive' ? 'selected' : ''}>Desligados</option><option value="pj" ${employeeFilters.status === 'pj' ? 'selected' : ''}>PJ</option></select></label><label class="toolbar-filter"><span>Documentos</span><select data-filter="employee-docs"><option value="">Todos os documentos</option><option value="expired" ${employeeFilters.documentState === 'expired' ? 'selected' : ''}>Com documento vencido</option><option value="expiring" ${employeeFilters.documentState === 'expiring' ? 'selected' : ''}>Perto do vencimento</option><option value="missing" ${employeeFilters.documentState === 'missing' ? 'selected' : ''}>Sem documentos</option></select></label><label class="toolbar-filter"><span>Validação</span><select data-filter="employee-validity"><option value="" ${!employeeFilters.validity ? 'selected' : ''}>Todas as documentações</option><option value="valid" ${employeeFilters.validity === 'valid' ? 'selected' : ''}>Documentações válidas</option><option value="attention" ${employeeFilters.validity === 'attention' ? 'selected' : ''}>Precisam de atenção</option></select></label><span class="results-count">${filtered.length} colaboradores</span></div>
     ${paginationControls}
     <div class="surface table-wrap"><table><thead><tr><th>COLABORADOR</th><th>EMPREITEIRA</th><th>ATUAÇÃO</th><th>DOCUMENTOS</th><th>VALIDAÇÃO</th><th>SITUAÇÃO</th><th>ACESSO</th></tr></thead><tbody>
       ${pageEmployees.map((employee) => {
