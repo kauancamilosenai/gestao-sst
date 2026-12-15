@@ -271,6 +271,7 @@ async function loadDriveEmployeeDirectory() {
       }
       if (page === 'employees' || page === 'home') render();
       else if (page === 'companies') refreshDriveContractorValidityCells();
+      if (drawer?.type === 'drive-company') renderDrawer();
       refreshDriveValidityProgress();
     }
   }
@@ -344,6 +345,7 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
       finishDriveValidityTimer(driveValidityProgress.phase === 'complete' && !driveValidityProgress.errorCount);
       if (page === 'employees' || page === 'home') render();
       else if (page === 'companies') refreshDriveContractorValidityCells();
+      if (drawer?.type === 'drive-company') renderDrawer();
       refreshDriveValidityProgress();
     }
   }
@@ -1024,7 +1026,7 @@ function renderCompanies() {
         const rowStatusLabel = companyIgnored(company) ? 'Ignorada' : statusText(rowStatus);
         const validity = contractorDriveValidityView(company);
         const workers = driveContractorWorkerCount(company, validity);
-        return `<tr class="click-row" data-action="${rowAction}" data-id="${escapeHtml(rowId)}" data-value="${escapeHtml(company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}"><td><span class="company-avatar">${initials(company.name)}</span><strong>${escapeHtml(company.name)}</strong><small class="record-author">${author}</small></td><td>${escapeHtml(company.cnpj || '—')}</td><td ${company.driveFolderId ? `data-drive-workers-for="${escapeHtml(company.driveFolderId)}"` : ''}>${workers}</td><td><span class="pill ${companyIgnored(company) ? 'inactive' : rowStatus}">${rowStatusLabel}</span></td><td>${driveButton}</td><td data-drive-validity-for="${escapeHtml(company.driveFolderId || '')}"><span class="pill ${validity.className}">${validity.label}</span><small class="record-author">${escapeHtml(validity.detail)}</small>${renderDriveRevalidateButton(company)}</td><td>${company.driveOnly ? '—' : `<button class="quick-view-button" data-action="quick-company" data-id="${escapeHtml(company.id)}" aria-label="Prévia rápida de ${escapeHtml(company.name)}" title="Prévia rápida">◫</button>`}</td></tr>`;
+        return `<tr class="click-row" data-action="${rowAction}" data-id="${escapeHtml(rowId)}" data-value="${escapeHtml(company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}"><td><span class="company-avatar">${initials(company.name)}</span><strong>${escapeHtml(company.name)}</strong><small class="record-author">${author}</small></td><td>${escapeHtml(company.cnpj || '—')}</td><td ${company.driveFolderId ? `data-drive-workers-for="${escapeHtml(company.driveFolderId)}"` : ''}>${workers}</td><td><span class="pill ${companyIgnored(company) ? 'inactive' : rowStatus}">${rowStatusLabel}</span></td><td>${driveButton}</td><td data-drive-validity-for="${escapeHtml(company.driveFolderId || '')}"><span class="pill ${validity.className}">${validity.label}</span><small class="record-author">${escapeHtml(validity.detail)}</small>${renderDriveRevalidateButton(company)}</td><td>${company.driveOnly ? `<button class="quick-view-button" data-action="quick-drive-company" data-id="${escapeHtml(company.driveFolderId)}" aria-label="Prévia rápida de ${escapeHtml(company.name)}" title="Prévia rápida">◫</button>` : `<button class="quick-view-button" data-action="quick-company" data-id="${escapeHtml(company.id)}" aria-label="Prévia rápida de ${escapeHtml(company.name)}" title="Prévia rápida">◫</button>`}</td></tr>`;
       }).join('') || `<tr><td colspan="7"><div class="no-data"><strong>Nenhuma empreiteira encontrada</strong><small>Ajuste a busca ou cadastre uma nova.</small></div></td></tr>`}
     </tbody></table></div>`;
 }
@@ -1384,6 +1386,7 @@ function renderDrawer() {
   if (!drawer) { overlayRoot.innerHTML = ''; return; }
   if (drawer.type === 'employee') overlayRoot.innerHTML = renderEmployeeDrawer(employeeById(drawer.id));
   if (drawer.type === 'company') overlayRoot.innerHTML = renderCompanyDrawer(companyById(drawer.id));
+  if (drawer.type === 'drive-company') overlayRoot.innerHTML = renderDriveCompanyDrawer(drawer.companyFolderId);
   if (drawer.type === 'settings') overlayRoot.innerHTML = renderSettingsModal();
   if (drawer.type === 'accessibility') overlayRoot.innerHTML = renderAccessibilityModal();
   if (drawer.type === 'email-preview') overlayRoot.innerHTML = renderEmailPreview();
@@ -1585,6 +1588,25 @@ function renderCompanyDrawer(company) {
       ${employees.map((employee) => `<div class="drawer-worker"><button class="worker-row" data-action="view-employee" data-id="${employee.id}"><span class="avatar" style="width:29px;height:29px;font-size:8px">${initials(employee.fullName)}</span><span><strong>${escapeHtml(employee.fullName)}</strong><small>${escapeHtml(employee.jobTitle || 'Atuação não informada')}</small></span><span class="worker-open-label">Completo →</span></button><button class="drawer-quick-button" data-action="quick-employee" data-id="${employee.id}">Rápido</button></div>`).join('') || '<div class="no-data"><strong>Nenhum colaborador nesta lista</strong></div>'}
       ${canManageRecords ? `<div class="action-stack"><button class="button ${company.status === 'active' ? 'button-danger' : 'button-primary'}" data-action="toggle-company-status" data-id="${company.id}">${company.status === 'active' ? 'Desligar empreiteira' : 'Reativar empreiteira'}</button></div>` : ''}<p class="hint">Ao desligar a empreiteira, todos os colaboradores ativos também são desligados. O histórico e os documentos são preservados.</p>
     </div></aside>`;
+}
+
+function renderDriveCompanyDrawer(companyFolderId) {
+  const company = companiesForTable().find((item) => item.driveFolderId === companyFolderId);
+  if (!company) return '';
+  const employees = driveEmployeeDirectory.employees.filter((employee) => employee.companyFolderId === companyFolderId);
+  const activeCount = employees.filter((employee) => employee.status === 'active').length;
+  const inactiveCount = employees.filter((employee) => employee.status === 'inactive').length;
+  const pjCount = employees.filter((employee) => employee.status === 'pj').length;
+  const validity = contractorDriveValidityView(company);
+  const directoryLoaded = driveEmployeeDirectory.loaded;
+  const status = companyIgnored(company) ? 'Ignorada' : statusText(companyListStatus(company));
+  const assignment = driveEmployeeDirectory.assignments.find((item) => item.companyFolderId === companyFolderId);
+  const works = (assignment?.workFolders || []).filter((work) => Number(work.index) <= (Number(assignment.workCount) || 1));
+  const workRows = works.map((work) => {
+    const workers = employees.filter((employee) => Number(employee.workIndex) === Number(work.index));
+    return `<div class="history-row"><i class="history-dot current"></i><span><strong>${escapeHtml(work.folderName || `Obra ${work.index}`)}</strong><small>${workers.filter((employee) => employee.status === 'active').length} ativos · ${workers.filter((employee) => employee.status === 'pj').length} PJ · ${workers.filter((employee) => employee.status === 'inactive').length} desligados</small></span></div>`;
+  }).join('');
+  return `<div class="scrim" data-action="close-overlay"></div><aside class="drawer narrow" role="dialog" aria-label="Prévia rápida da empreiteira do Drive"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PRÉVIA RÁPIDA DA EMPREITEIRA</span><button class="close-button" data-action="close-overlay" aria-label="Fechar">×</button></div><span class="company-avatar" style="width:42px;height:42px;margin-top:17px">${initials(company.name)}</span><h2>${escapeHtml(company.name)}</h2><small class="record-author">Pasta sincronizada do Drive · somente consulta</small><span class="pill ${companyIgnored(company) ? 'inactive' : companyListStatus(company)}">${status}</span><button class="text-button drawer-open-page" data-action="open-drive-company" data-id="${escapeHtml(companyFolderId)}" data-value="${escapeHtml(company.driveFolderName || company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}">Abrir página completa →</button></div><div class="drawer-body"><div class="drawer-facts"><div><span>COLABORADORES ATIVOS</span><strong>${directoryLoaded ? activeCount : '…'}</strong></div><div><span>COLABORADORES DESLIGADOS</span><strong>${directoryLoaded ? inactiveCount : '…'}</strong></div><div><span>PJ</span><strong>${directoryLoaded ? pjCount : '…'}</strong></div><div><span>VALIDAÇÃO</span><strong><span class="pill ${validity.className}">${escapeHtml(validity.label)}</span></strong><small>${escapeHtml(validity.detail)}</small></div></div>${!directoryLoaded ? '<div class="no-data"><strong>Carregando colaboradores e obras…</strong></div>' : works.length ? `<div class="drawer-section-title"><div><h3>Obras</h3><small>${works.length} obra(s) configurada(s)</small></div></div><div class="history">${workRows}</div>` : '<div class="no-data"><strong>Obras ainda não configuradas</strong><small>Os administradores e gestores podem configurar esta empreiteira.</small></div>'}${driveFolderLink(companyFolderId, '↗ Abrir pasta no Drive', 'button button-light')}<p class="hint">Os dados são consultados no Drive. O sistema não altera arquivos.</p></div></aside>`;
 }
 
 function renderSettingsModal() {
@@ -2085,6 +2107,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'view-company') openCompanyPage(id);
   else if (action === 'view-employee') openEmployeePage(id);
   else if (action === 'open-drive-company') openDriveCompanyFolder(id, value, button.dataset.parentId, button.dataset.archive === 'true');
+  else if (action === 'quick-drive-company') { drawerReturn = null; drawer = { type: 'drive-company', companyFolderId: id }; renderDrawer(); }
   else if (action === 'revalidate-drive-company') revalidateDriveCompany(id);
   else if (action === 'configure-drive-company' && canManageRecords) openDriveCompanyConfig();
   else if (action === 'save-drive-validity-rules' && canManageRecords) saveDriveValidityRules();
