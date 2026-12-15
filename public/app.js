@@ -820,7 +820,7 @@ function renderDashboard() {
     const validity = driveEmployeeDirectory.validityByEmployee[employee.directoryKey];
     counts.expired += Number(validity?.expired) || 0;
     counts.valid += Number(validity?.valid) || 0;
-    counts.invalid += (Number(validity?.invalid) || 0) + (Number(validity?.noDate) || 0);
+    counts.invalid += Math.max(0, (Number(validity?.invalid) || 0) - (Number(validity?.expired) || 0)) + (Number(validity?.noDate) || 0);
     counts.expiring += Number(validity?.expiring) || 0;
     return counts;
   }, { expired: 0, valid: 0, invalid: 0, expiring: 0 });
@@ -828,7 +828,8 @@ function renderDashboard() {
   const expiring = expiringDatabaseDocuments + driveDocumentCounts.expiring;
   const documentValidityCounts = [
     { key: 'valid', label: 'Documentos válidos', value: Math.max(0, activeDocuments.length - expiredDatabaseDocuments - expiringDatabaseDocuments) + driveDocumentCounts.valid, color: '#5c9568' },
-    { key: 'invalid', label: 'Inválidos', value: expiredDatabaseDocuments + driveDocumentCounts.invalid, color: '#c65b50' },
+    { key: 'expired', label: 'Vencidos', value: expiredDatabaseDocuments + driveDocumentCounts.expired, color: '#b8493e' },
+    { key: 'invalid', label: 'Inválidos', value: driveDocumentCounts.invalid, color: '#c65b50' },
     { key: 'expiring', label: 'A vencer em até 2 meses', value: expiring, color: '#d19a37' },
   ];
   const validityPieTotal = documentValidityCounts.reduce((sum, item) => sum + item.value, 0);
