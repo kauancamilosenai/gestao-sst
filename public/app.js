@@ -993,7 +993,11 @@ function renderEmployees() {
     const matchSearch = !search || employee.name.toLocaleLowerCase('pt-BR').includes(search)
       || employee.companyName.toLocaleLowerCase('pt-BR').includes(search);
     const matchCompany = !employeeFilters.companyId || employee.companyId === employeeFilters.companyId;
-    const matchDocs = !employeeFilters.documentState;
+    const validity = driveEmployeeDirectory.validityByEmployee[employee.directoryKey];
+    const matchDocs = !employeeFilters.documentState
+      || (Boolean(validity) && employeeFilters.documentState === 'expired' && Number(validity.expired) > 0)
+      || (Boolean(validity) && employeeFilters.documentState === 'expiring' && Number(validity.expiring) > 0)
+      || (Boolean(validity) && employeeFilters.documentState === 'missing' && Number(validity.files) === 0);
     return matchSearch && matchCompany && (!employeeFilters.status || employee.status === employeeFilters.status) && matchDocs
       && matchesEmployeeValidityFilter(employee, true);
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
@@ -1013,7 +1017,7 @@ function renderEmployees() {
   const errorNotice = driveEmployeeDirectory.error ? `<p class="settings-note">Não foi possível carregar os colaboradores do Drive: ${escapeHtml(driveEmployeeDirectory.error)}</p>` : '';
   const rootErrorsNotice = driveEmployeeDirectory.errors.length ? `<p class="settings-note">${driveEmployeeDirectory.errors.length} pasta(s) configurada(s) não puderam ser lidas. Verifique o acesso ou a seleção dessas pastas.</p>` : '';
   const validityNotice = driveEmployeeDirectory.validityLoading ? '<p class="settings-note">Verificando a validade da documentação dos colaboradores do Drive…</p>' : driveEmployeeDirectory.validityErrors.length ? `<p class="settings-note">Não foi possível validar ${driveEmployeeDirectory.validityErrors.length} pasta(s) de funcionários do Drive.</p>` : '';
-  const filterNotice = employeeFilters.documentState ? '<p class="settings-note">O filtro de documentos considera os cadastros internos; os colaboradores do Drive aparecem quando esse filtro está em “Todos os documentos”.</p>' : '';
+  const filterNotice = employeeFilters.documentState ? '<p class="settings-note">O filtro considera documentos cadastrados e a documentação verificada no Drive.</p>' : '';
   return `
     <div class="page-lead"><div><p>Cadastros internos e colaboradores das pastas configuradas no Drive. Itens do Drive são somente para consulta.</p></div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-employee-form">＋ Novo colaborador</button>' : ''}</div>
     ${showEmployeeForm && canManageRecords ? renderEmployeeForm() : ''}
