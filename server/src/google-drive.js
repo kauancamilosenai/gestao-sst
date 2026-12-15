@@ -58,7 +58,9 @@ async function listDriveFiles(accessToken, query, pageToken) {
   const url = new URL(`${DRIVE_API}/files`);
   url.searchParams.set('q', query);
   url.searchParams.set('fields', DRIVE_FIELDS);
-  url.searchParams.set('pageSize', '100');
+  // Fetch the largest supported page to reduce sequential round trips during
+  // full directory scans while still following every nextPageToken.
+  url.searchParams.set('pageSize', '1000');
   url.searchParams.set('orderBy', 'folder,name');
   if (pageToken) url.searchParams.set('pageToken', pageToken);
   const response = await googleRequest(url, { headers: { Authorization: `Bearer ${accessToken}` } });
@@ -676,13 +678,17 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
           employeeRootFolderId: folderId,
           employeeStatus,
         }))));
+    const rulesByCompany = new Map(await Promise.all(
+      [...new Set(roots.map((root) => root.companyFolderId))]
+        .map(async (companyFolderId) => [companyFolderId, await loadValidityRules(companyFolderId)]),
+    ));
     const summaries = [];
     const errors = [];
     for (let offset = 0; offset < roots.length; offset += 2) {
       const results = await Promise.all(roots.slice(offset, offset + 2).map(async (root) => {
         try {
           await assertFolderReadableForUser(req.user, accessToken, root.employeeRootFolderId, root.employeeRootFolderId);
-          return { root, employees: await summarizeEmployeeFolders(accessToken, root.employeeRootFolderId, today, await loadValidityRules(root.companyFolderId)) };
+          return { root, employees: await summarizeEmployeeFolders(accessToken, root.employeeRootFolderId, today, rulesByCompany.get(root.companyFolderId)) };
         } catch (error) {
           return { root, error: error.message || 'Não foi possível validar esta pasta.' };
         }
