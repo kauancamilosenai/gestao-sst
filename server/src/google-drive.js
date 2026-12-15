@@ -291,7 +291,7 @@ async function summarizeDriveDocumentFolder(accessToken, folderId, today, rules)
     latestDate: latest?.issueDate || null,
     expiresOn: latest ? addValidityMonths(latest.issueDate, matchedRule?.months ?? rules.find((rule) => rule.name === 'Outras')?.months ?? 24) : null,
     status: registrationFolder ? (files ? 'valid' : 'expired') : latest
-      ? (noDateFiles ? 'review' : addValidityMonths(latest.issueDate, matchedRule?.months ?? rules.find((rule) => rule.name === 'Outras')?.months ?? 24) < today ? 'expired' : 'valid')
+      ? (addValidityMonths(latest.issueDate, matchedRule?.months ?? rules.find((rule) => rule.name === 'Outras')?.months ?? 24) < today ? 'expired' : 'valid')
       : (files ? 'no-date' : 'empty'),
     latestFileName: latest?.name || null,
   };

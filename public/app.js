@@ -508,7 +508,7 @@ function driveEmployeeValidity(employee) {
   if (!result.complete) return { label: 'Parcial', className: 'expiring', detail: 'A análise não percorreu todas as pastas' };
   if (result.invalid) return { label: 'Inválido', className: 'expired', detail: `${result.invalid} tipo(s) inválido(s)` };
   if (result.noDate) return result.valid ? { label: 'Revisar', className: 'expiring', detail: `${result.noDate} tipo(s) sem data` } : { label: 'Sem data', className: 'expiring', detail: 'Nenhuma data encontrada nos documentos' };
-  if (result.expiring) return { label: 'A vencer', className: 'expiring', detail: `${result.expiring} tipo(s) vence(m) em até 2 meses` };
+  if (result.expiring) return { label: 'Válido', className: 'valid', detail: `${(Number(result.valid) || 0) + (Number(result.expiring) || 0)} tipo(s) dentro do prazo · ${result.expiring} vence(m) em até 2 meses` };
   if (result.valid) return { label: 'Válido', className: 'valid', detail: `${result.valid} tipo(s) válido(s)` };
   if (result.ignoredFolders) return { label: 'Ignorado', className: 'inactive', detail: 'Somente pastas fora da análise' };
   return { label: 'Sem documentos', className: 'inactive', detail: 'Nenhum documento encontrado' };
