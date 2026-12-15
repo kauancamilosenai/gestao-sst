@@ -856,7 +856,7 @@ function renderDashboard() {
       ${metric('▤', 'green', 'Empreiteiras ativas', activeCompanies, `${inactiveCompanies} desligadas · ${ignoredCompanies} ignoradas${driveLabel}`)}
       ${metric('♙', 'blue', 'Colaboradores ativos', driveConnected && !employeeDirectoryLoaded ? '…' : activeEmployees, `${driveConnected && !employeeDirectoryLoaded ? 'Carregando Drive…' : `${inactiveEmployees} desligados${driveLabel}`}`)}
       ${metric('!', 'red', 'Documentos que precisam de atenção', driveConnected && !driveValidityLoaded ? '…' : documentsNeedingAttention, driveConnected && !driveValidityLoaded ? 'Carregando validação do Drive…' : `Inválidos, vencidos ou sem arquivos${driveLabel}`)}
-      ${metric('◷', 'amber', 'Vencem em até 2 meses', driveConnected && !driveValidityLoaded ? '…' : expiring, driveConnected && !driveValidityLoaded ? 'Carregando validação do Drive…' : `Próximos do vencimento${driveLabel}`)}
+      ${metric('◷', 'amber', 'Vencem em até 2 meses', driveConnected && !driveValidityLoaded ? '…' : expiring, driveConnected && !driveValidityLoaded ? 'Carregando validação do Drive…' : `Próximos do vencimento${driveLabel}`, '<button type="button" class="metric-action" data-action="show-expiring-employees">Ver colaboradores →</button>')}
     </div>
     <div class="dashboard-grid">
       <section class="surface chart-card">
@@ -905,8 +905,8 @@ function renderValidityPieSvg(items, total) {
   return `<svg viewBox="0 0 200 200" aria-hidden="true">${wedges}</svg>`;
 }
 
-function metric(icon, tint, label, value, sub) {
-  return `<article class="surface metric"><span class="metric-icon ${tint}">${icon}</span><span class="metric-label">${label}</span><strong class="metric-value">${value}</strong><small class="metric-sub">${sub}</small></article>`;
+function metric(icon, tint, label, value, sub, action = '') {
+  return `<article class="surface metric">${action}<span class="metric-icon ${tint}">${icon}</span><span class="metric-label">${label}</span><strong class="metric-value">${value}</strong><small class="metric-sub">${sub}</small></article>`;
 }
 
 function driveValidityProgressMarkup() {
@@ -1997,7 +1997,16 @@ document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const { action, id, value } = button.dataset;
-  if (action === 'toggle-mobile-nav') setMobileNav(!sidebar.classList.contains('mobile-open'));
+  if (action === 'show-expiring-employees') {
+    page = 'employees';
+    employeeFilters = { search: '', companyId: '', status: '', documentState: 'expiring', validity: '' };
+    employeePage = 1;
+    drawer = null;
+    record = null;
+    setMobileNav(false);
+    render();
+  }
+  else if (action === 'toggle-mobile-nav') setMobileNav(!sidebar.classList.contains('mobile-open'));
   else if (action === 'close-mobile-nav') setMobileNav(false);
   else if (action === 'toggle-company-form') { showCompanyForm = !showCompanyForm; render(); }
   else if (action === 'toggle-employee-form') { showEmployeeForm = !showEmployeeForm; render(); }
