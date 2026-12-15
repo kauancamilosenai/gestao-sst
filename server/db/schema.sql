@@ -113,6 +113,13 @@ CREATE TABLE IF NOT EXISTS google_drive_connection (
   connected_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS google_gmail_connection (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  refresh_token text NOT NULL,
+  connected_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  connected_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
   contractor_folder_id text PRIMARY KEY,
   ignored boolean NOT NULL DEFAULT false,

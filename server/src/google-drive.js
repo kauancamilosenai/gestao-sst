@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { pool } from './db.js';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_FIELDS = 'files(id,name,mimeType,modifiedTime,webViewLink,parents,size),nextPageToken';
@@ -16,6 +17,16 @@ function config() {
   if (key.length !== 32 || key.toString('base64').replace(/=+$/, '') !== keyText.replace(/=+$/, '')) {
     throw Object.assign(new Error('GOOGLE_TOKEN_ENCRYPTION_KEY deve conter 32 bytes codificados em Base64.'), { status: 503, expose: true });
   }
+  return { clientId, clientSecret, redirectUri, key };
+}
+
+function gmailConfig() {
+  const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret, GOOGLE_GMAIL_REDIRECT_URI: redirectUri, GOOGLE_TOKEN_ENCRYPTION_KEY: keyText } = process.env;
+  if (!clientId || !clientSecret || !redirectUri || !keyText) {
+    throw Object.assign(new Error('Configure GOOGLE_GMAIL_REDIRECT_URI para conectar o Gmail.'), { status: 503, expose: true });
+  }
+  const key = Buffer.from(keyText, 'base64');
+  if (key.length !== 32) throw Object.assign(new Error('GOOGLE_TOKEN_ENCRYPTION_KEY deve conter 32 bytes codificados em Base64.'), { status: 503, expose: true });
   return { clientId, clientSecret, redirectUri, key };
 }
 
@@ -342,6 +353,54 @@ async function assertFolderReadableForUser(user, accessToken, folderId, allowedR
 }
 
 export function registerGoogleDriveRoutes(app, asyncRoute) {
+  app.get('/api/gmail/status', asyncRoute(async (_req, res) => {
+    const { rows: [connection] } = await pool.query('SELECT connected_at FROM google_gmail_connection WHERE id=true');
+    res.json({ configured: Boolean(process.env.GOOGLE_GMAIL_REDIRECT_URI), connected: Boolean(connection), connectedAt: connection?.connected_at || null });
+  }));
+
+  app.get('/api/gmail/connect', asyncRoute(async (req, res) => {
+    if (req.user?.role !== 'admin') return res.status(403).json({ error: 'Somente administradores podem conectar o Gmail.' });
+    const { clientId, redirectUri } = gmailConfig();
+    const state = randomBytes(32).toString('base64url');
+    await pool.query('DELETE FROM google_drive_oauth_states WHERE expires_at<=now()');
+    await pool.query('INSERT INTO google_drive_oauth_states(state_hash,user_id,scope,expires_at) VALUES($1,$2,$3,now()+interval \'10 minutes\')', [hash(state), req.user.id, GMAIL_SEND_SCOPE]);
+    const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    for (const [key, value] of Object.entries({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: GMAIL_SEND_SCOPE, access_type: 'offline', prompt: 'consent', state })) url.searchParams.set(key, value);
+    res.json({ url: url.toString() });
+  }));
+
+  app.get('/api/gmail/callback', asyncRoute(async (req, res) => {
+    if (req.query.error) return res.redirect('/#gmail-error');
+    const state = String(req.query.state || '');
+    if (!state || !req.query.code) return res.status(400).send('Parâmetros OAuth inválidos.');
+    const { rows: [oauthState] } = await pool.query('DELETE FROM google_drive_oauth_states WHERE state_hash=$1 AND expires_at>now() AND scope=$2 RETURNING user_id', [hash(state), GMAIL_SEND_SCOPE]);
+    if (!oauthState) return res.status(403).send('Solicitação OAuth expirada ou inválida.');
+    const { rows: [user] } = await pool.query('SELECT id,role,active FROM app_users WHERE id=$1', [oauthState.user_id]);
+    if (!user?.active || user.role !== 'admin') return res.status(403).send('É necessário um administrador ativo para conectar o Gmail.');
+    const { clientId, clientSecret, redirectUri, key } = gmailConfig();
+    let tokenResponse;
+    try {
+      tokenResponse = await googleRequest(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code: String(req.query.code), client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code' }) });
+    } catch { return res.redirect('/#gmail-error'); }
+    const tokens = await tokenResponse.json();
+    if (!String(tokens.scope || '').split(/\s+/).includes(GMAIL_SEND_SCOPE)) return res.redirect('/#gmail-error');
+    let refreshToken = tokens.refresh_token;
+    if (!refreshToken) {
+      const { rows: [existing] } = await pool.query('SELECT refresh_token FROM google_gmail_connection WHERE id=true');
+      if (!existing) return res.redirect('/#gmail-error');
+      refreshToken = decryptToken(existing.refresh_token, key);
+    }
+    await pool.query(`INSERT INTO google_gmail_connection(id,refresh_token,connected_by_user_id) VALUES(true,$1,$2)
+      ON CONFLICT(id) DO UPDATE SET refresh_token=EXCLUDED.refresh_token,connected_by_user_id=EXCLUDED.connected_by_user_id,connected_at=now()`, [encryptToken(refreshToken, key), user.id]);
+    res.redirect('/#gmail-connected');
+  }));
+
+  app.delete('/api/gmail/connection', asyncRoute(async (req, res) => {
+    if (req.user?.role !== 'admin') return res.status(403).json({ error: 'Somente administradores podem desconectar o Gmail.' });
+    await pool.query('DELETE FROM google_gmail_connection WHERE id=true');
+    res.sendStatus(204);
+  }));
+
   app.get('/api/drive/validity-rules', asyncRoute(async (req, res) => {
     const contractorFolderId = String(req.query.companyFolderId || '');
     if (contractorFolderId && (contractorFolderId.length > 300 || /[\r\n]/.test(contractorFolderId))) {

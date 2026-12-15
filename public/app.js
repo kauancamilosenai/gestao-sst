@@ -1618,7 +1618,7 @@ function renderDriveCompanyDrawer(companyFolderId) {
 }
 
 function renderSettingsModal() {
-  return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações de notificações"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">GMAIL NÃO CONECTADO</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Avisos de vencimento</h2><p>Prepare as regras do resumo; o sistema ainda não envia e-mails.</p></div><div class="drawer-body"><form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Personalize a prévia local do aviso.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br"></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}"></label><label>Mensagem de abertura<textarea name="intro" rows="3">${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore"><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency"><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label><button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">Estas preferências ficam neste navegador. Nenhum e-mail será enviado até o Gmail ser integrado.</p><button class="button button-primary" style="width:100%">Salvar configurações</button></form></div></section></div>`;
+  return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações de notificações"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow" id="gmail-connection-label">GMAIL</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Avisos de vencimento</h2><p>Configure o resumo de documentos próximos do vencimento.</p></div><div class="drawer-body">${isAdmin ? '<div class="settings-group" id="gmail-connection-status"><h3>Conferindo conexão do Gmail…</h3><button class="button button-primary" data-action="connect-gmail">Conectar Gmail para envio</button><button class="button button-light" data-action="disconnect-gmail" hidden>Desconectar Gmail</button><small>Permissão solicitada: somente enviar e-mails.</small></div>' : '<div class="settings-group"><h3>Conexão do Gmail</h3><small>Um administrador configura a conta que enviará os avisos.</small></div>'}<form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Personalize a prévia local do aviso.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br"></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}"></label><label>Mensagem de abertura<textarea name="intro" rows="3">${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore"><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency"><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label><button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">Ainda não há envio automático ativo. Salvar estas opções mantém o comportamento de prévia local.</p><button class="button button-primary" style="width:100%">Salvar configurações</button></form></div></section></div>`;
 }
 
 function renderAccessibilityModal() {
@@ -2195,7 +2195,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'transfer-employee') transferEmployee(id, button);
   else if (action === 'toggle-doc-form') { showDocumentForm = !showDocumentForm; render(); }
   else if (action === 'save-expiry') saveExpiry(id);
-  else if (action === 'open-settings') { drawer = { type: 'settings' }; renderDrawer(); }
+  else if (action === 'open-settings') { drawer = { type: 'settings' }; renderDrawer(); loadGmailStatus(); }
   else if (action === 'open-accessibility') { drawer = { type: 'accessibility' }; renderDrawer(); }
   else if (action === 'reset-accessibility') {
     accessibilityPreferences = { textSize: 2, highContrast: false, reducedMotion: false, darkTheme: false };
@@ -2309,11 +2309,13 @@ document.addEventListener('submit', (event) => {
 });
 
 document.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-action="connect-drive"], [data-action="disconnect-drive"]');
+  const button = event.target.closest('[data-action="connect-drive"], [data-action="disconnect-drive"], [data-action="connect-gmail"], [data-action="disconnect-gmail"]');
   if (!button) return;
   event.preventDefault();
   if (button.dataset.action === 'connect-drive') connectDrive();
   if (button.dataset.action === 'disconnect-drive') disconnectDrive();
+  if (button.dataset.action === 'connect-gmail') connectGmail();
+  if (button.dataset.action === 'disconnect-gmail') disconnectGmail();
 });
 
 document.addEventListener('keydown', (event) => {
@@ -2436,6 +2438,36 @@ async function searchDriveFiles(query) {
 
 async function connectDrive() {
   try { const { url } = await apiRequest('/drive/connect'); window.location.assign(url); }
+  catch (error) { reportApiError(error); }
+}
+
+async function loadGmailStatus() {
+  const target = document.querySelector('#gmail-connection-status');
+  if (!target) return;
+  try {
+    const status = await apiRequest('/gmail/status');
+    const label = document.querySelector('#gmail-connection-label');
+    if (label) label.textContent = status.connected ? 'GMAIL CONECTADO' : 'GMAIL NÃO CONECTADO';
+    target.querySelector('h3').textContent = status.connected ? 'Gmail conectado' : status.configured ? 'Gmail pronto para conectar' : 'Aguardando configuração do OAuth';
+    target.querySelector('small').textContent = status.connected
+      ? 'Conta autorizada a enviar mensagens; nenhum aviso automático foi ativado.'
+      : status.configured ? 'A conexão solicitará somente a permissão de envio.' : 'Configure GOOGLE_GMAIL_REDIRECT_URI no Vercel e no Google Cloud.';
+    target.querySelector('[data-action="connect-gmail"]')?.toggleAttribute('hidden', !status.configured || status.connected || !isAdmin);
+    target.querySelector('[data-action="disconnect-gmail"]')?.toggleAttribute('hidden', !status.connected || !isAdmin);
+  } catch (error) {
+    const heading = target.querySelector('h3');
+    if (heading) heading.textContent = `Não foi possível consultar o Gmail: ${error.message}`;
+  }
+}
+
+async function connectGmail() {
+  try { const { url } = await apiRequest('/gmail/connect'); window.location.assign(url); }
+  catch (error) { reportApiError(error); }
+}
+
+async function disconnectGmail() {
+  if (!window.confirm('Desconectar o Gmail usado para enviar avisos?')) return;
+  try { await apiRequest('/gmail/connection', { method: 'DELETE' }); await loadGmailStatus(); showToast('Gmail desconectado.'); }
   catch (error) { reportApiError(error); }
 }
 
@@ -2617,6 +2649,16 @@ if (window.location.hash === '#drive-connected' || window.location.hash === '#dr
   drawer = { type: 'drive-info', folderId: 'root', folderName: 'Meu Drive', parentFolderId: '' };
   renderDrawer(); loadDriveStatus();
   showToast(connected ? 'Google Drive conectado com sucesso.' : 'Não foi possível conectar o Google Drive.');
+}
+
+if (window.location.hash === '#gmail-connected' || window.location.hash === '#gmail-error') {
+  const connected = window.location.hash === '#gmail-connected';
+  history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  if (connected) showToast('Gmail conectado para envio. Os avisos automáticos continuam desligados.');
+  else showToast('Não foi possível conectar o Gmail. Confira o OAuth configurado no Google Cloud.');
+  drawer = { type: 'settings' };
+  renderDrawer();
+  loadGmailStatus();
 }
 
 render();
