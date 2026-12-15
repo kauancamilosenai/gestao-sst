@@ -878,7 +878,7 @@ function renderDashboard() {
     <div class="metrics">
       ${metric('▤', 'green', 'Empreiteiras ativas', activeCompanies, `${inactiveCompanies} desligadas · ${ignoredCompanies} ignoradas${driveLabel}`)}
       ${metric('♙', 'blue', 'Colaboradores ativos', driveConnected && !employeeDirectoryLoaded ? '…' : activeEmployees, `${driveConnected && !employeeDirectoryLoaded ? 'Carregando Drive…' : `${inactiveEmployees} desligados${driveLabel}`}`)}
-      ${metric('!', 'red', 'Documentos que precisam de atenção', driveConnected && !driveValidityLoaded ? '…' : documentsNeedingAttention, driveConnected && !driveValidityLoaded ? 'Carregando validação do Drive…' : `Inválidos, vencidos ou sem arquivos${driveLabel}`)}
+      ${metric('!', 'red', 'Documentos que precisam de atenção', driveConnected && !driveValidityLoaded ? '…' : documentsNeedingAttention, driveConnected && !driveValidityLoaded ? 'Carregando validação do Drive…' : `Inválidos, vencidos ou sem arquivos${driveLabel}`, '<button type="button" class="metric-action" data-action="show-attention-employees">Ver colaboradores →</button>')}
       ${metric('◷', 'amber', 'Vencem em até 2 meses', driveConnected && !driveValidityLoaded ? '…' : expiring, driveConnected && !driveValidityLoaded ? 'Carregando validação do Drive…' : `Próximos do vencimento${driveLabel}`, '<button type="button" class="metric-action" data-action="show-expiring-employees">Ver colaboradores →</button>')}
     </div>
     <div class="dashboard-grid">
@@ -2093,6 +2093,15 @@ document.addEventListener('click', (event) => {
   if (action === 'show-expiring-employees') {
     page = 'employees';
     employeeFilters = { search: '', companyId: '', status: '', documentState: 'expiring', validity: '' };
+    employeePage = 1;
+    drawer = null;
+    record = null;
+    setMobileNav(false);
+    render();
+  }
+  else if (action === 'show-attention-employees') {
+    page = 'employees';
+    employeeFilters = { search: '', companyId: '', status: '', documentState: '', validity: 'attention' };
     employeePage = 1;
     drawer = null;
     record = null;
