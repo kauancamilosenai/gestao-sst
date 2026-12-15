@@ -818,12 +818,16 @@ function renderDashboard() {
   const driveValidityLoaded = driveEmployeeDirectory.validityLoaded;
   const driveDocumentCounts = activeDriveEmployees.filter((employee) => !employee.ignored).reduce((counts, employee) => {
     const validity = driveEmployeeDirectory.validityByEmployee[employee.directoryKey];
+    const emptyRegistrationFolder = validity?.complete !== false && validity?.registrationFolderFound && !Number(validity?.registrationFiles);
+    const noFiles = (Number(validity?.emptyFolders) || 0) + (emptyRegistrationFolder ? 1 : 0);
     counts.expired += Number(validity?.expired) || 0;
     counts.valid += Number(validity?.valid) || 0;
-    counts.invalid += Math.max(0, (Number(validity?.invalid) || 0) - (Number(validity?.expired) || 0)) + (Number(validity?.noDate) || 0);
+    counts.invalid += Math.max(0, (Number(validity?.invalid) || 0) - (Number(validity?.expired) || 0) - noFiles) + (Number(validity?.noDate) || 0);
     counts.expiring += Number(validity?.expiring) || 0;
+    counts.ignored += Number(validity?.ignoredFolders) || 0;
+    counts.noFiles += noFiles;
     return counts;
-  }, { expired: 0, valid: 0, invalid: 0, expiring: 0 });
+  }, { expired: 0, valid: 0, invalid: 0, expiring: 0, ignored: 0, noFiles: 0 });
   const expired = expiredDatabaseDocuments + driveDocumentCounts.expired;
   const expiring = expiringDatabaseDocuments + driveDocumentCounts.expiring;
   const documentsNeedingAttention = expired + driveDocumentCounts.invalid + expiring;
@@ -832,6 +836,8 @@ function renderDashboard() {
     { key: 'expired', label: 'Vencidos', value: expiredDatabaseDocuments + driveDocumentCounts.expired, color: '#b8493e' },
     { key: 'invalid', label: 'Inválidos', value: driveDocumentCounts.invalid, color: '#c65b50' },
     { key: 'expiring', label: 'A vencer em até 2 meses', value: expiring, color: '#d19a37' },
+    { key: 'ignored', label: 'Ignorados', value: driveDocumentCounts.ignored, color: '#87948a' },
+    { key: 'noFiles', label: 'Sem arquivos', value: driveDocumentCounts.noFiles, color: '#6d8794' },
   ];
   const validityPieTotal = documentValidityCounts.reduce((sum, item) => sum + item.value, 0);
   const validityPieSvg = renderValidityPieSvg(documentValidityCounts, validityPieTotal);
