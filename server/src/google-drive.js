@@ -5,6 +5,7 @@ const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_FIELDS = 'files(id,name,mimeType,modifiedTime,webViewLink,parents,size),nextPageToken';
+const DRIVE_SCAN_FIELDS = 'files(id,name,mimeType),nextPageToken';
 
 function config() {
   const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret, GOOGLE_REDIRECT_URI: redirectUri, GOOGLE_TOKEN_ENCRYPTION_KEY: keyText } = process.env;
@@ -54,24 +55,25 @@ async function getAccessToken() {
   return (await response.json()).access_token;
 }
 
-async function listDriveFiles(accessToken, query, pageToken) {
+async function listDriveFiles(accessToken, query, pageToken, { scan = false } = {}) {
   const url = new URL(`${DRIVE_API}/files`);
   url.searchParams.set('q', query);
-  url.searchParams.set('fields', DRIVE_FIELDS);
+  url.searchParams.set('fields', scan ? DRIVE_SCAN_FIELDS : DRIVE_FIELDS);
   // Fetch the largest supported page to reduce sequential round trips during
   // full directory scans while still following every nextPageToken.
   url.searchParams.set('pageSize', '1000');
-  url.searchParams.set('orderBy', 'folder,name');
+  // Scan aggregation does not depend on ordering; keep sorting for UI listings.
+  if (!scan) url.searchParams.set('orderBy', 'folder,name');
   if (pageToken) url.searchParams.set('pageToken', pageToken);
   const response = await googleRequest(url, { headers: { Authorization: `Bearer ${accessToken}` } });
   return response.json();
 }
 
-async function listAllDriveFiles(accessToken, query) {
+async function listAllDriveFiles(accessToken, query, options) {
   const files = [];
   let pageToken;
   do {
-    const page = await listDriveFiles(accessToken, query, pageToken);
+    const page = await listDriveFiles(accessToken, query, pageToken, options);
     files.push(...(page.files || []));
     pageToken = page.nextPageToken;
   } while (pageToken);
@@ -96,7 +98,7 @@ async function findDriveFolder(accessToken, name, parentId = null) {
 }
 
 async function listChildFolders(accessToken, parentId) {
-  const files = await listAllDriveFiles(accessToken, `'${escapeDriveQuery(parentId)}' in parents and trashed = false`);
+  const files = await listAllDriveFiles(accessToken, `'${escapeDriveQuery(parentId)}' in parents and trashed = false`, { scan: true });
   return files.filter((file) => file.mimeType === DRIVE_FOLDER_MIME);
 }
 
@@ -174,7 +176,7 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
   let visited = 0;
   while (pending.length) {
     const batch = pending.splice(0, 6);
-    const results = await Promise.all(batch.map(async (folder) => ({ folder, entries: await listAllDriveFiles(accessToken, `'${escapeDriveQuery(folder.folderId)}' in parents and trashed = false`) })));
+    const results = await Promise.all(batch.map(async (folder) => ({ folder, entries: await listAllDriveFiles(accessToken, `'${escapeDriveQuery(folder.folderId)}' in parents and trashed = false`, { scan: true }) })));
     for (const { folder, entries } of results) {
       visited += 1;
       const summary = summaries.get(folder.employeeId);
@@ -274,7 +276,7 @@ async function summarizeDriveDocumentFolder(accessToken, folderId, today, rules)
     const batch = pending.splice(0, 6);
     const results = await Promise.all(batch.map(async (folder) => ({
       folder,
-      entries: await listAllDriveFiles(accessToken, `'${escapeDriveQuery(folder.folderId)}' in parents and trashed = false`),
+      entries: await listAllDriveFiles(accessToken, `'${escapeDriveQuery(folder.folderId)}' in parents and trashed = false`, { scan: true }),
     })));
     for (const { folder, entries } of results) {
       if (visited.has(folder.folderId)) continue;
