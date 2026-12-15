@@ -508,7 +508,7 @@ function driveEmployeeValidity(employee) {
   if (!result.complete) return { label: 'Parcial', className: 'expiring', detail: 'A análise não percorreu todas as pastas' };
   if (result.invalid) return {
     label: 'Inválido',
-    displayLabel: `${result.invalid} ${result.invalid === 1 ? 'Inválido' : 'Inválidos'}`,
+    invalidCount: Number(result.invalid) || 0,
     className: 'expired',
     detail: `${result.invalid} tipo(s) inválido(s)`,
   };
@@ -982,7 +982,7 @@ function renderEmployees() {
         if (employee.source === 'drive') {
           const validity = driveEmployeeValidity(employee);
           const employeeStatusLabel = employee.status === 'active' ? 'Ativo' : employee.status === 'pj' ? 'PJ' : 'Desligado';
-          return `<tr><td><span class="avatar person-avatar">${initials(employee.fullName)}</span><strong>${escapeHtml(employee.fullName)}</strong><small class="record-author">Pasta do Drive · somente consulta</small></td><td>${escapeHtml(employee.companyName)}</td><td>${escapeHtml(employee.workName || `Obra ${employee.workIndex}`)}</td><td><span class="doc-count">Drive</span></td><td><span class="pill ${validity.className}" title="${escapeHtml(validity.detail)}">${validity.displayLabel || validity.label}</span></td><td><span class="pill ${employee.status === 'pj' ? 'pj' : employee.status}">${employeeStatusLabel}</span></td><td><div class="access-options"><button class="row-access-button quick" data-action="quick-drive-directory-employee" data-key="${escapeHtml(employee.directoryKey)}">Acesso rápido</button><button class="row-access-button full" data-action="open-drive-directory-employee" data-key="${escapeHtml(employee.directoryKey)}">Acesso completo</button></div></td></tr>`;
+          return `<tr><td><span class="avatar person-avatar">${initials(employee.fullName)}</span><strong>${escapeHtml(employee.fullName)}</strong><small class="record-author">Pasta do Drive · somente consulta</small></td><td>${escapeHtml(employee.companyName)}</td><td>${escapeHtml(employee.workName || `Obra ${employee.workIndex}`)}</td><td><span class="doc-count">Drive</span></td><td><span class="employee-validity-badges"><span class="pill ${validity.className}" title="${escapeHtml(validity.detail)}">${validity.label}</span>${validity.invalidCount ? `<span class="pill expired" title="${validity.invalidCount} documento(s) mais recente(s) inválido(s)">${validity.invalidCount}</span>` : ''}</span></td><td><span class="pill ${employee.status === 'pj' ? 'pj' : employee.status}">${employeeStatusLabel}</span></td><td><div class="access-options"><button class="row-access-button quick" data-action="quick-drive-directory-employee" data-key="${escapeHtml(employee.directoryKey)}">Acesso rápido</button><button class="row-access-button full" data-action="open-drive-directory-employee" data-key="${escapeHtml(employee.directoryKey)}">Acesso completo</button></div></td></tr>`;
         }
         const counts = employeeCounts(employee);
         const validity = internalEmployeeValidity(employee);
