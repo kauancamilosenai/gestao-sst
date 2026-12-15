@@ -717,18 +717,22 @@ function contractorDriveValidityView(company) {
     return result;
   }, { valid: 0, invalid: 0, noDate: 0, expiring: 0, files: 0, employees: 0, ignoredFolders: 0, incomplete: false, empty: false });
   const expectedRoots = workCount + works.filter((work) => work.pjFolderId || work.pjFolderState === 'not-found').length;
-  const detail = `${totals.valid} válido(s) · ${totals.invalid} inválido(s) · ${totals.noDate} sem data · ${totals.employees} colaborador(es)`;
-  if (totals.invalid || totals.empty) return { label: 'Inválido', detail, className: 'expired' };
-  if (totals.noDate) return { label: 'Revisar', detail, className: 'expiring' };
-  if (totals.incomplete || configured.length < expectedRoots) return { label: 'Verificação parcial', detail, className: 'expiring' };
-  if (totals.expiring) return { label: 'A vencer', detail, className: 'expiring' };
-  if (!totals.files && totals.ignoredFolders) return { label: 'Ignorado', detail, className: 'inactive' };
-  if (!totals.files) return { label: 'Sem documentos', detail, className: 'expired' };
-  return { label: 'Tudo válido', detail, className: 'valid' };
+  const detail = `${totals.valid} válido(s) · ${totals.invalid} inválido(s) · ${totals.noDate} sem data`;
+  if (totals.invalid || totals.empty) return { label: 'Inválido', detail, className: 'expired', employeeCount: totals.employees };
+  if (totals.noDate) return { label: 'Revisar', detail, className: 'expiring', employeeCount: totals.employees };
+  if (totals.incomplete || configured.length < expectedRoots) return { label: 'Verificação parcial', detail, className: 'expiring', employeeCount: totals.employees };
+  if (totals.expiring) return { label: 'A vencer', detail, className: 'expiring', employeeCount: totals.employees };
+  if (!totals.files && totals.ignoredFolders) return { label: 'Ignorado', detail, className: 'inactive', employeeCount: totals.employees };
+  if (!totals.files) return { label: 'Sem documentos', detail, className: 'expired', employeeCount: totals.employees };
+  return { label: 'Tudo válido', detail, className: 'valid', employeeCount: totals.employees };
 }
 
 function refreshDriveContractorValidityCells() {
   const visibleCompanies = new Map(companiesForTable().map((company) => [company.driveFolderId || '', company]));
+  document.querySelectorAll('[data-drive-workers-for]').forEach((cell) => {
+    const company = visibleCompanies.get(cell.dataset.driveWorkersFor);
+    if (company) cell.textContent = driveContractorWorkerCount(company, contractorDriveValidityView(company));
+  });
   document.querySelectorAll('[data-drive-validity-for]').forEach((cell) => {
     if (!cell.dataset.driveValidityFor) return;
     const company = visibleCompanies.get(cell.dataset.driveValidityFor);
@@ -736,6 +740,14 @@ function refreshDriveContractorValidityCells() {
     const validity = contractorDriveValidityView(company);
     cell.innerHTML = `<span class="pill ${validity.className}">${validity.label}</span><small class="record-author">${escapeHtml(validity.detail)}</small>${renderDriveRevalidateButton(company)}`;
   });
+}
+
+function driveContractorWorkerCount(company, validity = contractorDriveValidityView(company)) {
+  if (!company.driveFolderId) return data.employees.filter((employee) => employee.companyId === company.id).length;
+  if (Number.isFinite(validity.employeeCount)) return validity.employeeCount;
+  if (!driveEmployeeDirectory.loaded) return '—';
+  return driveEmployeeDirectory.employees.filter((employee) => employee.companyFolderId === company.driveFolderId
+    && (employee.status === 'active' || employee.status === 'pj')).length;
 }
 
 function renderSystemSettings() {
@@ -1002,7 +1014,6 @@ function renderCompanies() {
     <div class="section-tabs company-status-tabs" role="group" aria-label="Filtrar empreiteiras por situação"><button type="button" class="${companyFilters.status === 'active' ? 'active' : ''}" data-action="company-status-filter" data-value="active" aria-pressed="${companyFilters.status === 'active'}">Ligadas (${activeCount})</button><button type="button" class="${companyFilters.status === 'inactive' ? 'active' : ''}" data-action="company-status-filter" data-value="inactive" aria-pressed="${companyFilters.status === 'inactive'}">Desligadas (${inactiveCount})</button><button type="button" class="${companyFilters.status === 'ignored' ? 'active' : ''}" data-action="company-status-filter" data-value="ignored" aria-pressed="${companyFilters.status === 'ignored'}">Ignoradas (${ignoredCount})</button></div>
     <div class="surface table-wrap"><table><thead><tr><th>EMPREITEIRA</th><th>CNPJ</th><th>COLABORADORES</th><th>SITUAÇÃO</th><th>PASTA DRIVE</th><th>VALIDADE · FUNCIONÁRIOS ATIVOS</th><th>PRÉVIA</th></tr></thead><tbody>
       ${filtered.map((company) => {
-        const workers = data.employees.filter((employee) => employee.companyId === company.id).length;
         const rowAction = company.driveOnly ? 'open-drive-company' : 'view-company';
         const rowId = company.driveOnly ? company.driveFolderId : company.id;
         const author = company.driveOnly ? 'Pasta sincronizada do Drive · somente consulta' : creatorText(company.createdByName);
@@ -1012,7 +1023,8 @@ function renderCompanies() {
         const rowStatus = companyListStatus(company);
         const rowStatusLabel = companyIgnored(company) ? 'Ignorada' : statusText(rowStatus);
         const validity = contractorDriveValidityView(company);
-        return `<tr class="click-row" data-action="${rowAction}" data-id="${escapeHtml(rowId)}" data-value="${escapeHtml(company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}"><td><span class="company-avatar">${initials(company.name)}</span><strong>${escapeHtml(company.name)}</strong><small class="record-author">${author}</small></td><td>${escapeHtml(company.cnpj || '—')}</td><td>${company.driveOnly ? '—' : workers}</td><td><span class="pill ${companyIgnored(company) ? 'inactive' : rowStatus}">${rowStatusLabel}</span></td><td>${driveButton}</td><td data-drive-validity-for="${escapeHtml(company.driveFolderId || '')}"><span class="pill ${validity.className}">${validity.label}</span><small class="record-author">${escapeHtml(validity.detail)}</small>${renderDriveRevalidateButton(company)}</td><td>${company.driveOnly ? '—' : `<button class="quick-view-button" data-action="quick-company" data-id="${escapeHtml(company.id)}" aria-label="Prévia rápida de ${escapeHtml(company.name)}" title="Prévia rápida">◫</button>`}</td></tr>`;
+        const workers = driveContractorWorkerCount(company, validity);
+        return `<tr class="click-row" data-action="${rowAction}" data-id="${escapeHtml(rowId)}" data-value="${escapeHtml(company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}"><td><span class="company-avatar">${initials(company.name)}</span><strong>${escapeHtml(company.name)}</strong><small class="record-author">${author}</small></td><td>${escapeHtml(company.cnpj || '—')}</td><td ${company.driveFolderId ? `data-drive-workers-for="${escapeHtml(company.driveFolderId)}"` : ''}>${workers}</td><td><span class="pill ${companyIgnored(company) ? 'inactive' : rowStatus}">${rowStatusLabel}</span></td><td>${driveButton}</td><td data-drive-validity-for="${escapeHtml(company.driveFolderId || '')}"><span class="pill ${validity.className}">${validity.label}</span><small class="record-author">${escapeHtml(validity.detail)}</small>${renderDriveRevalidateButton(company)}</td><td>${company.driveOnly ? '—' : `<button class="quick-view-button" data-action="quick-company" data-id="${escapeHtml(company.id)}" aria-label="Prévia rápida de ${escapeHtml(company.name)}" title="Prévia rápida">◫</button>`}</td></tr>`;
       }).join('') || `<tr><td colspan="7"><div class="no-data"><strong>Nenhuma empreiteira encontrada</strong><small>Ajuste a busca ou cadastre uma nova.</small></div></td></tr>`}
     </tbody></table></div>`;
 }
