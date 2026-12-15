@@ -125,6 +125,8 @@ let driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loadi
 const driveRevalidatingCompanies = new Set();
 const individuallyRevalidatedDriveCompanies = new Set();
 let driveValidityProgress = { phase: 'idle', completed: 0, total: 0, errorCount: 0 };
+let driveValidityTimer = null;
+const DRIVE_SCAN_TIMES_KEY = 'gestao-sst-drive-scan-times-v1';
 let backgroundPreloadPromise = null;
 let driveCompanyView = { companyFolderId: '', companyName: '', parentFolderId: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', assignments: { workCount: 1, workFolders: [], ignored: false }, assignmentsLoading: false, permittedFolderRootId: '', viewingAssignmentType: '', employeeFolderStatuses: {}, employeeFolderStatusesLoading: false, documentFolderStatuses: {}, documentFolderStatusesLoading: false, returnPage: 'companies', returnRecord: null, ignored: false };
 const driveQuickPreviewCache = new Map();
@@ -233,7 +235,8 @@ async function loadDriveEmployeeDirectory() {
   driveEmployeeDirectory.loading = true;
   driveEmployeeDirectory.error = '';
   if (driveConnected) {
-    driveValidityProgress = { phase: 'listing', completed: 0, total: 0, errorCount: 0 };
+    driveValidityProgress = { phase: 'listing', completed: 0, total: 0, errorCount: 0, startedAt: Date.now(), elapsedMs: 0 };
+    startDriveValidityTimer();
     refreshDriveValidityProgress();
   }
   try {
@@ -262,7 +265,10 @@ async function loadDriveEmployeeDirectory() {
     if (generation === driveEmployeeDirectory.generation) {
       driveEmployeeDirectory.loading = false;
       driveEmployeeDirectory.loaded = true;
-      if (driveEmployeeDirectory.error) driveValidityProgress = { ...driveValidityProgress, phase: 'error' };
+      if (driveEmployeeDirectory.error) {
+        driveValidityProgress = { ...driveValidityProgress, phase: 'error' };
+        finishDriveValidityTimer(false);
+      }
       if (page === 'employees' || page === 'home') render();
       else if (page === 'companies') refreshDriveContractorValidityCells();
       refreshDriveValidityProgress();
@@ -278,6 +284,7 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
     driveEmployeeDirectory.validityLoaded = true;
     driveEmployeeDirectory.validityDate = today;
     driveValidityProgress = { phase: 'complete', completed: 0, total: 0, errorCount: 0 };
+    finishDriveValidityTimer(true);
     if (page === 'home' || page === 'employees' || page === 'companies') render();
     refreshDriveValidityProgress();
     return;
@@ -290,7 +297,8 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
     const companies = new Map(companiesForTable().filter((company) => company.driveFolderId).map((company) => [company.driveFolderId, company]));
     const results = [];
     let cursor = 0;
-    driveValidityProgress = { phase: 'validating', completed: 0, total: ids.length, errorCount: 0 };
+    driveValidityProgress = { ...driveValidityProgress, phase: 'validating', completed: 0, total: ids.length, errorCount: 0, startedAt: driveValidityProgress.startedAt || Date.now() };
+    if (!driveValidityTimer) startDriveValidityTimer();
     refreshDriveValidityProgress();
     const worker = async () => {
       while (generation === driveEmployeeDirectory.generation) {
@@ -333,6 +341,7 @@ async function loadDriveEmployeeDirectoryValidity(generation = driveEmployeeDire
       driveEmployeeDirectory.validityLoading = false;
       driveEmployeeDirectory.validityLoaded = true;
       driveEmployeeDirectory.validityDate = today;
+      finishDriveValidityTimer(driveValidityProgress.phase === 'complete' && !driveValidityProgress.errorCount);
       if (page === 'employees' || page === 'home') render();
       else if (page === 'companies') refreshDriveContractorValidityCells();
       refreshDriveValidityProgress();
@@ -909,24 +918,68 @@ function metric(icon, tint, label, value, sub, action = '') {
   return `<article class="surface metric">${action}<span class="metric-icon ${tint}">${icon}</span><span class="metric-label">${label}</span><strong class="metric-value">${value}</strong><small class="metric-sub">${sub}</small></article>`;
 }
 
+function driveScanDurations() {
+  try {
+    const values = JSON.parse(localStorage.getItem(DRIVE_SCAN_TIMES_KEY) || '[]');
+    return Array.isArray(values) ? values.filter((value) => Number.isFinite(value) && value >= 0) : [];
+  } catch { return []; }
+}
+
+function formatDriveDuration(milliseconds) {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const minutes = Math.floor(seconds / 60);
+  return `${String(minutes).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function averageDriveScanDuration() {
+  const durations = driveScanDurations();
+  return durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : null;
+}
+
+function startDriveValidityTimer() {
+  if (driveValidityTimer) clearInterval(driveValidityTimer);
+  driveValidityTimer = setInterval(() => {
+    if (!driveValidityProgress.startedAt || !['listing', 'validating'].includes(driveValidityProgress.phase)) return;
+    driveValidityProgress.elapsedMs = Date.now() - driveValidityProgress.startedAt;
+    refreshDriveValidityProgress();
+  }, 1000);
+}
+
+function finishDriveValidityTimer(successful) {
+  if (driveValidityTimer) clearInterval(driveValidityTimer);
+  driveValidityTimer = null;
+  if (!driveValidityProgress.startedAt) return;
+  driveValidityProgress.elapsedMs = Date.now() - driveValidityProgress.startedAt;
+  if (successful) {
+    try {
+      const durations = driveScanDurations();
+      durations.push(driveValidityProgress.elapsedMs);
+      localStorage.setItem(DRIVE_SCAN_TIMES_KEY, JSON.stringify(durations.slice(-20)));
+    } catch { /* Keep displaying the current scan time if storage is unavailable. */ }
+  }
+}
+
 function driveValidityProgressMarkup() {
   const progress = driveValidityProgress;
   if (!driveConnected || progress.phase === 'idle') return '';
+  const elapsed = formatDriveDuration(progress.elapsedMs || 0);
+  const average = averageDriveScanDuration();
+  const timing = `<small class="drive-validation-timing">Tempo decorrido: ${elapsed} · Média das varreduras concluídas: ${average === null ? '—' : formatDriveDuration(average)}</small>`;
   if (progress.phase === 'listing') {
-    return '<div class="drive-validation-progress is-indeterminate" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>Preparando verificação do Drive</strong><span>Localizando pastas de colaboradores ativos e PJ…</span></div><div class="drive-validation-track"><i></i></div></div>';
+    return `<div class="drive-validation-progress is-indeterminate" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>Preparando verificação do Drive</strong><span>Localizando pastas de colaboradores ativos e PJ…</span></div><div class="drive-validation-track"><i></i></div>${timing}</div>`;
   }
   if (progress.phase === 'validating') {
     const total = Math.max(1, progress.total);
     const percent = Math.min(100, Math.round(progress.completed / total * 100));
-    return `<div class="drive-validation-progress" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>Verificando ativos e PJ · ${percent}%</strong><span>${progress.completed} de ${progress.total} empreiteiras ativas${progress.currentCompany ? ` · última: ${escapeHtml(progress.currentCompany)}` : ''}</span></div><div class="drive-validation-track"><i style="width:${percent}%"></i></div></div>`;
+    return `<div class="drive-validation-progress" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>Verificando ativos e PJ · ${percent}%</strong><span>${progress.completed} de ${progress.total} empreiteiras ativas${progress.currentCompany ? ` · última: ${escapeHtml(progress.currentCompany)}` : ''}</span></div><div class="drive-validation-track"><i style="width:${percent}%"></i></div>${timing}</div>`;
   }
   if (progress.phase === 'error') {
-    return `<div class="drive-validation-progress has-errors" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>Verificação interrompida</strong><span>${progress.errorCount ? `${progress.errorCount} falha(s) encontrada(s)` : 'Não foi possível consultar o Drive'}</span></div><div class="drive-validation-track"><i style="width:100%"></i></div></div>`;
+    return `<div class="drive-validation-progress has-errors" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>Verificação interrompida</strong><span>${progress.errorCount ? `${progress.errorCount} falha(s) encontrada(s)` : 'Não foi possível consultar o Drive'}</span></div><div class="drive-validation-track"><i style="width:100%"></i></div>${timing}</div>`;
   }
   const message = progress.total
     ? `${progress.completed} de ${progress.total} empreiteiras ativas consultadas${progress.errorCount ? ` · ${progress.errorCount} falha(s)` : ''}`
     : 'Nenhum colaborador ativo ou PJ para verificar';
-  return `<div class="drive-validation-progress is-complete${progress.errorCount ? ' has-errors' : ''}" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>${progress.errorCount ? 'Verificação concluída com falhas' : 'Verificação concluída'}</strong><span>${message}</span></div><div class="drive-validation-track"><i style="width:100%"></i></div></div>`;
+  return `<div class="drive-validation-progress is-complete${progress.errorCount ? ' has-errors' : ''}" role="status" aria-live="polite"><div class="drive-validation-copy"><strong>${progress.errorCount ? 'Verificação concluída com falhas' : 'Verificação concluída'}</strong><span>${message}</span></div><div class="drive-validation-track"><i style="width:100%"></i></div>${timing}</div>`;
 }
 
 function refreshDriveValidityProgress() {
@@ -1022,7 +1075,7 @@ function renderEmployees() {
     <div class="page-lead"><div><p>Cadastros internos e colaboradores das pastas configuradas no Drive. Itens do Drive são somente para consulta.</p></div>${canManageRecords ? '<button class="button button-primary" data-action="toggle-employee-form">＋ Novo colaborador</button>' : ''}</div>
     ${showEmployeeForm && canManageRecords ? renderEmployeeForm() : ''}
     ${loadingNotice}${errorNotice}${rootErrorsNotice}${validityNotice}${filterNotice}
-    <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="employee-search" value="${escapeHtml(employeeFilters.search)}" placeholder="Nome ou empreiteira…"></label><select data-filter="employee-company"><option value="">Todas as empreiteiras</option>${companiesForTable().map((company) => `<option value="${company.id}" ${employeeFilters.companyId === company.id ? 'selected' : ''}>${escapeHtml(company.name)}</option>`).join('')}</select><select data-filter="employee-status"><option value="">Ativos, desligados e PJ</option><option value="active" ${employeeFilters.status === 'active' ? 'selected' : ''}>Ativos</option><option value="inactive" ${employeeFilters.status === 'inactive' ? 'selected' : ''}>Desligados</option><option value="pj" ${employeeFilters.status === 'pj' ? 'selected' : ''}>PJ</option></select><select data-filter="employee-docs"><option value="">Todos os documentos</option><option value="expired" ${employeeFilters.documentState === 'expired' ? 'selected' : ''}>Com documento vencido</option><option value="expiring" ${employeeFilters.documentState === 'expiring' ? 'selected' : ''}>Perto do vencimento</option><option value="missing" ${employeeFilters.documentState === 'missing' ? 'selected' : ''}>Sem documentos</option></select><select data-filter="employee-validity"><option value="" ${!employeeFilters.validity ? 'selected' : ''}>Todas as documentações</option><option value="valid" ${employeeFilters.validity === 'valid' ? 'selected' : ''}>Documentações válidas</option><option value="attention" ${employeeFilters.validity === 'attention' ? 'selected' : ''}>Precisam de atenção</option></select><span class="results-count">${filtered.length} colaboradores</span></div>
+    <div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="employee-search" value="${escapeHtml(employeeFilters.search)}" placeholder="Nome ou empreiteira…"></label><label class="toolbar-filter"><span>Empreiteiras</span><select data-filter="employee-company"><option value="">Todas as empreiteiras</option>${companiesForTable().map((company) => `<option value="${company.id}" ${employeeFilters.companyId === company.id ? 'selected' : ''}>${escapeHtml(company.name)}</option>`).join('')}</select></label><label class="toolbar-filter"><span>Situação</span><select data-filter="employee-status"><option value="">Ativos, desligados e PJ</option><option value="active" ${employeeFilters.status === 'active' ? 'selected' : ''}>Ativos</option><option value="inactive" ${employeeFilters.status === 'inactive' ? 'selected' : ''}>Desligados</option><option value="pj" ${employeeFilters.status === 'pj' ? 'selected' : ''}>PJ</option></select></label><label class="toolbar-filter"><span>Documentos</span><select data-filter="employee-docs"><option value="">Todos os documentos</option><option value="expired" ${employeeFilters.documentState === 'expired' ? 'selected' : ''}>Com documento vencido</option><option value="expiring" ${employeeFilters.documentState === 'expiring' ? 'selected' : ''}>Perto do vencimento</option><option value="missing" ${employeeFilters.documentState === 'missing' ? 'selected' : ''}>Sem documentos</option></select></label><label class="toolbar-filter"><span>Validação</span><select data-filter="employee-validity"><option value="" ${!employeeFilters.validity ? 'selected' : ''}>Todas as documentações</option><option value="valid" ${employeeFilters.validity === 'valid' ? 'selected' : ''}>Documentações válidas</option><option value="attention" ${employeeFilters.validity === 'attention' ? 'selected' : ''}>Precisam de atenção</option></select></label><span class="results-count">${filtered.length} colaboradores</span></div>
     ${paginationControls}
     <div class="surface table-wrap"><table><thead><tr><th>COLABORADOR</th><th>EMPREITEIRA</th><th>ATUAÇÃO</th><th>DOCUMENTOS</th><th>VALIDAÇÃO</th><th>SITUAÇÃO</th><th>ACESSO</th></tr></thead><tbody>
       ${pageEmployees.map((employee) => {
