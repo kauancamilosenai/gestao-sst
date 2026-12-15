@@ -834,14 +834,7 @@ function renderDashboard() {
     { key: 'expiring', label: 'A vencer em até 2 meses', value: expiring, color: '#d19a37' },
   ];
   const validityPieTotal = documentValidityCounts.reduce((sum, item) => sum + item.value, 0);
-  let validityPieProgress = 0;
-  const validityPieGradient = validityPieTotal
-    ? documentValidityCounts.map((item) => {
-      const start = validityPieProgress;
-      validityPieProgress += item.value / validityPieTotal * 100;
-      return `${item.color} ${start}% ${validityPieProgress}%`;
-    }).join(', ')
-    : '#e8eee8 0% 100%';
+  const validityPieSvg = renderValidityPieSvg(documentValidityCounts, validityPieTotal);
   const driveLabel = driveConnected ? ' · Banco + Drive' : '';
   const year = new Date().getFullYear();
   const monthly = Array.from({ length: 12 }, (_, index) => ({ month: index, count: 0 }));
@@ -867,10 +860,43 @@ function renderDashboard() {
       </section>
       <section class="surface validity-pie-card">
         <div class="section-heading"><div><h2>Validade dos documentos</h2><p>Documentação ativa · Banco de dados e Drive</p></div><button class="text-button" data-page="employees">Ver colaboradores →</button></div>
-        ${driveConnected && !driveValidityLoaded ? '<p class="validity-pie-loading">Carregando validação do Drive…</p>' : `<div class="validity-pie-layout"><div class="validity-pie" role="img" aria-label="Distribuição de validade: ${documentValidityCounts.map((item) => `${item.value} ${item.label.toLocaleLowerCase('pt-BR')}`).join(', ')}" style="background:conic-gradient(${validityPieGradient})"><span><strong>${validityPieTotal}</strong><small>documentos</small></span></div><div class="validity-pie-legend">${documentValidityCounts.map((item) => `<div class="validity-pie-item"><i style="--validity-color:${item.color}"></i><span>${item.label}</span><strong>${item.value}</strong></div>`).join('')}</div></div>`}
+        ${driveConnected && !driveValidityLoaded ? '<p class="validity-pie-loading">Carregando validação do Drive…</p>' : `<div class="validity-pie-layout"><div class="validity-pie" role="img" aria-label="Distribuição de validade: ${documentValidityCounts.map((item) => `${item.value} ${item.label.toLocaleLowerCase('pt-BR')}`).join(', ')}">${validityPieSvg}</div><div class="validity-pie-legend">${documentValidityCounts.map((item) => `<div class="validity-pie-item"><i style="--validity-color:${item.color}"></i><span>${item.label}</span><strong>${item.value}</strong></div>`).join('')}</div></div>`}
       </section>
     </div>
     <div class="email-note"><span>✦</span><div><strong>Resumo semanal por e-mail</strong><small>Pré-configurado para segunda-feira às 8h, horário de Brasília. Neste protótipo, o envio é apenas demonstrativo; nenhuma mensagem será enviada.</small></div></div>`;
+}
+
+function renderValidityPieSvg(items, total) {
+  const radius = 96;
+  if (!total) return `<svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="${radius}" fill="#e8eee8" stroke="#fff" stroke-width="2"/><text class="validity-pie-label" x="100" y="105" text-anchor="middle">0%</text></svg>`;
+  const nonzero = items.filter((item) => item.value > 0);
+  if (nonzero.length === 1) {
+    const item = nonzero[0];
+    return `<svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="${radius}" fill="${item.color}" stroke="#fff" stroke-width="2"/><text class="validity-pie-label" x="100" y="105" text-anchor="middle">100%</text></svg>`;
+  }
+  let angle = -Math.PI / 2;
+  const wedges = nonzero.map((item) => {
+    const fraction = item.value / total;
+    const nextAngle = angle + fraction * Math.PI * 2;
+    const startX = 100 + radius * Math.cos(angle);
+    const startY = 100 + radius * Math.sin(angle);
+    const endX = 100 + radius * Math.cos(nextAngle);
+    const endY = 100 + radius * Math.sin(nextAngle);
+    const largeArc = fraction > 0.5 ? 1 : 0;
+    const path = `<path d="M 100 100 L ${startX.toFixed(2)} ${startY.toFixed(2)} A ${radius} ${radius} 0 ${largeArc} 1 ${endX.toFixed(2)} ${endY.toFixed(2)} Z" fill="${item.color}" stroke="#fff" stroke-width="1.6"/>`;
+    const percent = fraction * 100;
+    let label = '';
+    if (percent >= 5) {
+      const middleAngle = angle + (nextAngle - angle) / 2;
+      const labelRadius = radius * 0.59;
+      const x = 100 + labelRadius * Math.cos(middleAngle);
+      const y = 100 + labelRadius * Math.sin(middleAngle) + 4;
+      label = `<text class="validity-pie-label" x="${x.toFixed(2)}" y="${y.toFixed(2)}" text-anchor="middle">${Math.round(percent)}%</text>`;
+    }
+    angle = nextAngle;
+    return `${path}${label}`;
+  }).join('');
+  return `<svg viewBox="0 0 200 200" aria-hidden="true">${wedges}</svg>`;
 }
 
 function metric(icon, tint, label, value, sub) {
