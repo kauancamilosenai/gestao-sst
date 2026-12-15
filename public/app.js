@@ -819,11 +819,27 @@ function renderDashboard() {
   const driveDocumentCounts = activeDriveEmployees.filter((employee) => !employee.ignored).reduce((counts, employee) => {
     const validity = driveEmployeeDirectory.validityByEmployee[employee.directoryKey];
     counts.expired += Number(validity?.expired) || 0;
+    counts.valid += Number(validity?.valid) || 0;
+    counts.invalid += (Number(validity?.invalid) || 0) + (Number(validity?.noDate) || 0);
     counts.expiring += Number(validity?.expiring) || 0;
     return counts;
-  }, { expired: 0, expiring: 0 });
+  }, { expired: 0, valid: 0, invalid: 0, expiring: 0 });
   const expired = expiredDatabaseDocuments + driveDocumentCounts.expired;
   const expiring = expiringDatabaseDocuments + driveDocumentCounts.expiring;
+  const documentValidityCounts = [
+    { key: 'valid', label: 'Documentos válidos', value: Math.max(0, activeDocuments.length - expiredDatabaseDocuments - expiringDatabaseDocuments) + driveDocumentCounts.valid, color: '#5c9568' },
+    { key: 'invalid', label: 'Inválidos', value: expiredDatabaseDocuments + driveDocumentCounts.invalid, color: '#c65b50' },
+    { key: 'expiring', label: 'A vencer em até 2 meses', value: expiring, color: '#d19a37' },
+  ];
+  const validityPieTotal = documentValidityCounts.reduce((sum, item) => sum + item.value, 0);
+  let validityPieProgress = 0;
+  const validityPieGradient = validityPieTotal
+    ? documentValidityCounts.map((item) => {
+      const start = validityPieProgress;
+      validityPieProgress += item.value / validityPieTotal * 100;
+      return `${item.color} ${start}% ${validityPieProgress}%`;
+    }).join(', ')
+    : '#e8eee8 0% 100%';
   const driveLabel = driveConnected ? ' · Banco + Drive' : '';
   const year = new Date().getFullYear();
   const monthly = Array.from({ length: 12 }, (_, index) => ({ month: index, count: 0 }));
@@ -832,7 +848,6 @@ function renderDashboard() {
   const max = Math.max(1, ...monthly.map((item) => item.count));
   const monthLabels = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
   const currentYearTotal = monthly.reduce((sum, item) => sum + item.count, 0);
-  const pending = getPendingDocuments().slice(0, 5);
   const dateLabel = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
   return `
     <div class="page-lead"><div><div class="eyebrow">RESUMO DO SISTEMA</div><p>Acompanhe empreiteiras, colaboradores e documentos em um só lugar.</p></div><span class="date-chip">◷ ${dateLabel}</span></div>
@@ -848,9 +863,9 @@ function renderDashboard() {
         <div class="bar-chart">${monthly.map((item) => `<div class="bar-column"><div class="bar-track"><div class="bar-fill" style="height:${item.count ? Math.max(5, item.count / max * 100) : 3}%" title="${item.count} certificado(s)"></div></div><span>${monthLabels[item.month]}</span></div>`).join('')}</div>
         <div class="chart-footer"><span>Contagem pela data de emissão</span><strong>${currentYearTotal} no ano</strong></div>
       </section>
-      <section class="surface attention-card">
-        <div class="section-heading"><div><h2>Precisa de atenção</h2><p>Documentos vencidos ou próximos do prazo</p></div><button class="text-button" data-page="employees">Ver colaboradores →</button></div>
-        ${pending.length ? `<div class="attention-list">${pending.map((document) => renderAttention(document)).join('')}</div>` : `<div class="empty"><span class="empty-check">✓</span><strong>Tudo em dia</strong><small>Não há documentos pendentes de atenção.</small></div>`}
+      <section class="surface validity-pie-card">
+        <div class="section-heading"><div><h2>Validade dos documentos</h2><p>Documentação ativa · Banco de dados e Drive</p></div><button class="text-button" data-page="employees">Ver colaboradores →</button></div>
+        ${driveConnected && !driveValidityLoaded ? '<p class="validity-pie-loading">Carregando validação do Drive…</p>' : `<div class="validity-pie-layout"><div class="validity-pie" role="img" aria-label="Distribuição de validade: ${documentValidityCounts.map((item) => `${item.value} ${item.label.toLocaleLowerCase('pt-BR')}`).join(', ')}" style="background:conic-gradient(${validityPieGradient})"><span><strong>${validityPieTotal}</strong><small>documentos</small></span></div><div class="validity-pie-legend">${documentValidityCounts.map((item) => `<div class="validity-pie-item"><i style="--validity-color:${item.color}"></i><span>${item.label}</span><strong>${item.value}</strong></div>`).join('')}</div></div>`}
       </section>
     </div>
     <div class="email-note"><span>✦</span><div><strong>Resumo semanal por e-mail</strong><small>Pré-configurado para segunda-feira às 8h, horário de Brasília. Neste protótipo, o envio é apenas demonstrativo; nenhuma mensagem será enviada.</small></div></div>`;
@@ -858,12 +873,6 @@ function renderDashboard() {
 
 function metric(icon, tint, label, value, sub) {
   return `<article class="surface metric"><span class="metric-icon ${tint}">${icon}</span><span class="metric-label">${label}</span><strong class="metric-value">${value}</strong><small class="metric-sub">${sub}</small></article>`;
-}
-
-function renderAttention(document) {
-  const employee = employeeById(document.employeeId);
-  const status = expiryStatus(document);
-  return `<div class="attention-item"><span class="file-icon ${status}">▤</span><span class="attention-copy"><strong>${escapeHtml(document.type)}</strong><small>${escapeHtml(employee?.fullName || '')} · ${escapeHtml(companyName(employee?.companyId))}</small></span><span class="pill ${status}">${statusText(status)}</span><span class="attention-access"><button class="attention-access-quick" data-action="quick-employee" data-id="${employee?.id || ''}">Rápido</button><button class="attention-access-full" data-action="view-employee" data-id="${employee?.id || ''}">Completo</button></span></div>`;
 }
 
 function driveValidityProgressMarkup() {
