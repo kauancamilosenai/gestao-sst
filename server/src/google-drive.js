@@ -210,9 +210,13 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
         const prefix = String(docFolder?.name || '').match(/^(\d+)/)?.[1];
         const rule = rules.find((item) => item.number !== 'N/A' && String(item.number) === prefix)
           || rules.find((item) => item.name === 'Outras');
-        const candidates = documentsByEmployee.get(folder.employeeId).get(documentType) || [];
+        // A numbered Drive folder is the canonical document type. Group all
+        // files below it together so older files with slightly different names
+        // cannot be counted as separate, expired document types.
+        const documentKey = folder.documentFolderId || documentType;
+        const candidates = documentsByEmployee.get(folder.employeeId).get(documentKey) || [];
         candidates.push({ name: entry.name, issueDate: dateDetails?.issueDate || null, months: Number(rule?.months ?? 24) });
-        documentsByEmployee.get(folder.employeeId).set(documentType, candidates);
+        documentsByEmployee.get(folder.employeeId).set(documentKey, candidates);
       }
     }
   }
