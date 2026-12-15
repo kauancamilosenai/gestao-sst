@@ -830,7 +830,7 @@ function renderDashboard() {
   }, { expired: 0, valid: 0, invalid: 0, expiring: 0, ignored: 0, noFiles: 0 });
   const expired = expiredDatabaseDocuments + driveDocumentCounts.expired;
   const expiring = expiringDatabaseDocuments + driveDocumentCounts.expiring;
-  const documentsNeedingAttention = expired + driveDocumentCounts.invalid + expiring;
+  const documentsNeedingAttention = expired + driveDocumentCounts.invalid + driveDocumentCounts.noFiles;
   const documentValidityCounts = [
     { key: 'valid', label: 'Documentos válidos', value: Math.max(0, activeDocuments.length - expiredDatabaseDocuments - expiringDatabaseDocuments) + driveDocumentCounts.valid, color: '#5c9568' },
     { key: 'expired', label: 'Vencidos', value: expiredDatabaseDocuments + driveDocumentCounts.expired, color: '#b8493e' },
@@ -855,7 +855,7 @@ function renderDashboard() {
     <div class="metrics">
       ${metric('▤', 'green', 'Empreiteiras ativas', activeCompanies, `${inactiveCompanies} desligadas · ${ignoredCompanies} ignoradas${driveLabel}`)}
       ${metric('♙', 'blue', 'Colaboradores ativos', driveConnected && !employeeDirectoryLoaded ? '…' : activeEmployees, `${driveConnected && !employeeDirectoryLoaded ? 'Carregando Drive…' : `${inactiveEmployees} desligados${driveLabel}`}`)}
-      ${metric('!', 'red', 'Documentos que precisam de atenção', driveConnected && !driveValidityLoaded ? '…' : documentsNeedingAttention, driveConnected && !driveValidityLoaded ? 'Carregando validação do Drive…' : `Inválidos, vencidos ou a vencer${driveLabel}`)}
+      ${metric('!', 'red', 'Documentos que precisam de atenção', driveConnected && !driveValidityLoaded ? '…' : documentsNeedingAttention, driveConnected && !driveValidityLoaded ? 'Carregando validação do Drive…' : `Inválidos, vencidos ou sem arquivos${driveLabel}`)}
       ${metric('◷', 'amber', 'Vencem em até 2 meses', driveConnected && !driveValidityLoaded ? '…' : expiring, driveConnected && !driveValidityLoaded ? 'Carregando validação do Drive…' : `Próximos do vencimento${driveLabel}`)}
     </div>
     <div class="dashboard-grid">
