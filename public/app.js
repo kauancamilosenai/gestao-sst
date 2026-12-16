@@ -652,7 +652,7 @@ function showToast(message) {
 
 function render() {
   if (page === 'drive-company-config' && !canManageRecords) page = 'drive-company-detail';
-  const activeSection = page === 'company-detail' || page === 'drive-company-config' || (page === 'drive-company-detail' && driveCompanyView.returnPage !== 'employees') ? 'companies' : page === 'employee-detail' || (page === 'drive-company-detail' && driveCompanyView.returnPage === 'employees') ? 'employees' : page;
+  const activeSection = page === 'gmail-settings' ? 'settings' : page === 'company-detail' || page === 'drive-company-config' || (page === 'drive-company-detail' && driveCompanyView.returnPage !== 'employees') ? 'companies' : page === 'employee-detail' || (page === 'drive-company-detail' && driveCompanyView.returnPage === 'employees') ? 'employees' : page;
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.page === activeSection));
   document.querySelector('#nav-company-count').textContent = remoteDataLoaded ? companiesForTable().filter((company) => !companyIgnored(company) && companyListStatus(company) === 'active').length : '…';
   document.querySelector('#nav-employee-count').textContent = remoteDataLoaded ? data.employees.filter((employee) => employee.status === 'active').length + driveEmployeeDirectory.employees.filter((employee) => employee.status === 'active' || employee.status === 'pj').length : '…';
@@ -664,7 +664,7 @@ function render() {
   }
   const companyDetail = page === 'company-detail' ? companyById(record?.id) : null;
   const employeeDetail = page === 'employee-detail' ? employeeById(record?.id) : null;
-  const sectionName = activeSection === 'home' ? 'Visão geral' : activeSection === 'companies' ? 'Empreiteiras' : activeSection === 'employees' ? 'Colaboradores' : 'Configurações';
+  const sectionName = page === 'gmail-settings' ? 'Avisos de vencimento' : activeSection === 'home' ? 'Visão geral' : activeSection === 'companies' ? 'Empreiteiras' : activeSection === 'employees' ? 'Colaboradores' : 'Configurações';
   document.querySelector('#breadcrumb-current').textContent = companyDetail ? `Empreiteiras / ${companyDetail.name}`
     : page === 'drive-company-detail' ? `${driveCompanyView.returnPage === 'employees' ? 'Colaboradores' : 'Empreiteiras'} / ${driveCompanyView.companyName}${driveCompanyView.driveEmployee ? ` / ${driveCompanyView.driveEmployee.name}` : ''}`
       : page === 'drive-company-config' ? `Empreiteiras / ${driveCompanyView.companyName} / Configurar`
@@ -674,6 +674,7 @@ function render() {
   main.innerHTML = page === 'home' ? renderDashboard()
     : page === 'companies' ? renderCompanies()
     : page === 'employees' ? renderEmployees()
+    : page === 'gmail-settings' ? renderGmailSettingsPage()
     : page === 'settings' ? renderSystemSettings()
     : page === 'company-detail' ? renderCompanyPage(companyDetail)
     : page === 'drive-company-detail' ? renderDriveCompanyPage()
@@ -684,6 +685,7 @@ function render() {
   main.classList.add('content-enter');
   renderDrawer();
   if (page === 'settings') loadSettingsData();
+  if (page === 'gmail-settings') refreshManualSummaryButton();
   if (page === 'companies' || page === 'employees') void preloadBackgroundData();
 }
 
@@ -1443,17 +1445,6 @@ function renderDrawer() {
   if (drawer.type === 'employee') overlayRoot.innerHTML = renderEmployeeDrawer(employeeById(drawer.id));
   if (drawer.type === 'company') overlayRoot.innerHTML = renderCompanyDrawer(companyById(drawer.id));
   if (drawer.type === 'drive-company') overlayRoot.innerHTML = renderDriveCompanyDrawer(drawer.companyFolderId);
-  if (drawer.type === 'settings') {
-    overlayRoot.innerHTML = renderSettingsModal();
-    const summaryButton = overlayRoot.querySelector('[data-action="send-gmail-summary"]');
-    if (summaryButton) {
-      const note = document.createElement('small');
-      note.className = 'settings-note';
-      note.dataset.summaryScanStatus = '';
-      summaryButton.insertAdjacentElement('afterend', note);
-      refreshManualSummaryButton();
-    }
-  }
   if (drawer.type === 'accessibility') overlayRoot.innerHTML = renderAccessibilityModal();
   if (drawer.type === 'email-preview') overlayRoot.innerHTML = renderEmailPreview();
   if (drawer.type === 'drive-info') overlayRoot.innerHTML = renderDriveInfo();
@@ -1675,12 +1666,24 @@ function renderDriveCompanyDrawer(companyFolderId) {
   return `<div class="scrim" data-action="close-overlay"></div><aside class="drawer narrow" role="dialog" aria-label="Prévia rápida da empreiteira do Drive"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PRÉVIA RÁPIDA DA EMPREITEIRA</span><button class="close-button" data-action="close-overlay" aria-label="Fechar">×</button></div><span class="company-avatar" style="width:42px;height:42px;margin-top:17px">${initials(company.name)}</span><h2>${escapeHtml(company.name)}</h2><small class="record-author">Pasta sincronizada do Drive · somente consulta</small><span class="pill ${companyIgnored(company) ? 'inactive' : companyListStatus(company)}">${status}</span><button class="text-button drawer-open-page" data-action="open-drive-company" data-id="${escapeHtml(companyFolderId)}" data-value="${escapeHtml(company.driveFolderName || company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}">Abrir página completa →</button></div><div class="drawer-body"><div class="drawer-facts"><div><span>COLABORADORES ATIVOS</span><strong>${directoryLoaded ? activeCount : '…'}</strong></div><div><span>COLABORADORES DESLIGADOS</span><strong>${directoryLoaded ? inactiveCount : '…'}</strong></div><div><span>PJ</span><strong>${directoryLoaded ? pjCount : '…'}</strong></div><div><span>VALIDAÇÃO</span><strong><span class="pill ${validity.className}">${escapeHtml(validity.label)}</span></strong><small>${escapeHtml(validity.detail)}</small></div></div>${!directoryLoaded ? '<div class="no-data"><strong>Carregando colaboradores e obras…</strong></div>' : works.length ? `<div class="drawer-section-title"><div><h3>Obras</h3><small>${works.length} obra(s) configurada(s)</small></div></div><div class="history">${workRows}</div>` : '<div class="no-data"><strong>Obras ainda não configuradas</strong><small>Os administradores e gestores podem configurar esta empreiteira.</small></div>'}${driveFolderLink(companyFolderId, '↗ Abrir pasta no Drive', 'button button-light')}<p class="hint">Os dados são consultados no Drive. O sistema não altera arquivos.</p></div></aside>`;
 }
 
-function renderSettingsModal() {
+function renderGmailSettingsPage() {
   const connection = isAdmin
     ? '<div class="settings-group" id="gmail-connection-status"><h3>Conferindo conexão do Gmail…</h3><button class="button button-primary" data-action="connect-gmail">Conectar Gmail para envio</button><button class="button button-light" data-action="disconnect-gmail" hidden>Desconectar Gmail</button><small>Permissão solicitada: somente enviar e-mails.</small></div>'
     : '<div class="settings-group"><h3>Conexão do Gmail</h3><small>Um administrador configura a conta que enviará os avisos.</small></div>';
   const testEmail = isAdmin ? '<div class="settings-group"><h3>Testar envio</h3><small>Envie uma mensagem de teste para um endereço escolhido. Isso não ativa os avisos automáticos.</small><label>Enviar teste para<input name="testRecipient" type="email" maxlength="254" placeholder="voce@empresa.com.br" required></label><button class="button button-light" type="button" data-action="send-gmail-test" disabled>Enviar e-mail de teste</button></div>' : '';
-  return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações de notificações"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow" id="gmail-connection-label">GMAIL</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Avisos de vencimento</h2><p>Configure o resumo de documentos próximos do vencimento.</p></div><div class="drawer-body">${connection}${testEmail}<form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Informe os endereços separados por vírgula.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br" ${isAdmin ? '' : 'disabled'}></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}" ${isAdmin ? '' : 'disabled'}></label><label>Mensagem de abertura<textarea name="intro" rows="3" ${isAdmin ? '' : 'disabled'}>${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore" ${isAdmin ? '' : 'disabled'}><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency" ${isAdmin ? '' : 'disabled'}><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label>${isAdmin ? `<label class="accessibility-option"><span><strong>Ativar envio automático</strong><small>Resumo enviado pelo Gmail conectado; você pode desligar quando quiser.</small></span><input type="checkbox" name="enabled" ${data.notifications.enabled ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label>` : ''}<button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">O agendamento verifica os documentos diariamente; na frequência semanal, o resumo sai às segundas-feiras.</p>${isAdmin ? '<p class="settings-note">O envio manual usa os destinatários e as opções salvos acima.</p><button class="button button-light" style="width:100%;margin-bottom:8px" type="button" data-action="send-gmail-summary">Enviar resumo agora</button><button class="button button-primary" style="width:100%" type="submit">Salvar configurações</button>' : ''}</form></div></section></div>`;
+  return `<div class="gmail-settings-page">
+    <div class="page-lead"><p>Configure a conexão, os destinatários e os avisos de vencimento do sistema.</p><button class="button button-light" type="button" data-page="settings">← Voltar para configurações</button></div>
+    <section class="surface gmail-settings-card" aria-label="Configurações de avisos do Gmail">
+      <div class="gmail-settings-heading"><span class="eyebrow" id="gmail-connection-label">GMAIL</span><h2>Avisos de vencimento</h2><p>Configure o resumo de documentos próximos do vencimento.</p></div>
+      <div class="gmail-settings-status-grid">${connection}${testEmail}</div>
+      <form class="gmail-settings-form" data-form="notifications">
+        <div class="settings-group"><h3>Mensagem</h3><small>Informe os endereços separados por vírgula.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br" ${isAdmin ? '' : 'disabled'}></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}" ${isAdmin ? '' : 'disabled'}></label><label>Mensagem de abertura<textarea name="intro" rows="4" ${isAdmin ? '' : 'disabled'}>${escapeHtml(data.notifications.intro)}</textarea></label></div>
+        <div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore" ${isAdmin ? '' : 'disabled'}><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency" ${isAdmin ? '' : 'disabled'}><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label>${isAdmin ? `<label class="accessibility-option"><span><strong>Ativar envio automático</strong><small>Resumo enviado pelo Gmail conectado; você pode desligar quando quiser.</small></span><input type="checkbox" name="enabled" ${data.notifications.enabled ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label>` : ''}<button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div>
+        <p class="settings-note">O agendamento verifica os documentos diariamente; na frequência semanal, o resumo sai às segundas-feiras.</p>
+        ${isAdmin ? '<div class="gmail-settings-actions"><div><p class="settings-note">O envio manual usa os destinatários e as opções salvos acima.</p><button class="button button-light" type="button" data-action="send-gmail-summary">Enviar resumo agora</button><small class="settings-note" data-summary-scan-status></small></div><button class="button button-primary" type="submit">Salvar configurações</button></div>' : ''}
+      </form>
+    </section>
+  </div>`;
 }
 
 function renderAccessibilityModal() {
@@ -2257,7 +2260,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'transfer-employee') transferEmployee(id, button);
   else if (action === 'toggle-doc-form') { showDocumentForm = !showDocumentForm; render(); }
   else if (action === 'save-expiry') saveExpiry(id);
-  else if (action === 'open-settings') { drawer = { type: 'settings' }; renderDrawer(); loadGmailStatus(); loadNotificationsSettings(); }
+  else if (action === 'open-settings') { page = 'gmail-settings'; drawer = null; drawerReturn = null; record = null; render(); loadGmailStatus(); loadNotificationsSettings(); }
   else if (action === 'open-accessibility') { drawer = { type: 'accessibility' }; renderDrawer(); }
   else if (action === 'reset-accessibility') {
     accessibilityPreferences = { textSize: 2, highContrast: false, reducedMotion: false, darkTheme: false };
@@ -2795,10 +2798,14 @@ if (window.location.hash === '#gmail-connected' || window.location.hash === '#gm
   history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
   if (connected) showToast('Gmail conectado para envio. Os avisos automáticos continuam desligados.');
   else showToast('Não foi possível conectar o Gmail. Confira o OAuth configurado no Google Cloud.');
-  drawer = { type: 'settings' };
-  renderDrawer();
+  page = 'gmail-settings';
+  drawer = null;
+  render();
   loadGmailStatus();
+  loadNotificationsSettings();
 }
 
 render();
-loadRemoteData().catch(reportApiError);
+loadRemoteData().then(() => {
+  if (page === 'gmail-settings') { loadGmailStatus(); loadNotificationsSettings(); }
+}).catch(reportApiError);
