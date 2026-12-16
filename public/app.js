@@ -2604,7 +2604,9 @@ async function loadNotificationsSettings() {
   const form = document.querySelector('[data-form="notifications"]');
   if (!form || !isAdmin) return;
   try {
-    const settings = await apiRequest('/gmail/settings');
+    const status = await apiRequest('/gmail/status');
+    const settings = status.notifications;
+    if (!settings) throw new Error('A API não retornou as preferências de aviso.');
     data.notifications = { ...data.notifications, ...settings, recipients: (settings.recipients || []).join(', ') };
     form.elements.recipients.value = data.notifications.recipients;
     form.elements.subject.value = data.notifications.subject;
@@ -2626,7 +2628,7 @@ async function saveNotifications(values, form) {
     frequency: values.frequency === 'daily' ? 'daily' : 'weekly',
   };
   try {
-    const saved = await apiRequest('/gmail/settings', { method: 'PUT', body: next });
+    const saved = await apiRequest('/gmail/status', { method: 'PUT', body: next });
     data.notifications = { ...saved, recipients: saved.recipients.join(', ') };
     persist(); drawer = null; render();
     showToast(saved.enabled ? 'Avisos automáticos ativados.' : 'Configurações de aviso salvas; envio automático desligado.');

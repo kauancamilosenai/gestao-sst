@@ -453,7 +453,13 @@ async function assertFolderReadableForUser(user, accessToken, folderId, allowedR
 export function registerGoogleDriveRoutes(app, asyncRoute) {
   app.get('/api/gmail/status', asyncRoute(async (_req, res) => {
     const { rows: [connection] } = await pool.query('SELECT connected_at FROM google_gmail_connection WHERE id=true');
-    res.json({ configured: Boolean(process.env.GOOGLE_GMAIL_REDIRECT_URI), connected: Boolean(connection), connectedAt: connection?.connected_at || null });
+    const status = { configured: Boolean(process.env.GOOGLE_GMAIL_REDIRECT_URI), connected: Boolean(connection), connectedAt: connection?.connected_at || null };
+    if (_req.user?.role === 'admin') {
+      const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true');
+      status.notifications = settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly' };
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json(status);
   }));
 
   app.get('/api/gmail/connect', asyncRoute(async (req, res) => {
