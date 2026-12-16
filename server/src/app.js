@@ -345,7 +345,7 @@ app.post('/api/gmail/status', requireRole('admin'), asyncRoute(async (req, res) 
   res.json({ sent: true, recipient });
 }));
 
-app.post('/api/gmail/send', requireRole('admin'), asyncRoute(async (_req, res) => {
+app.post('/api/gmail/send', requireRole('admin'), asyncRoute(async (req, res) => {
   const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore" FROM email_notification_settings WHERE id=true');
   if (!settings) throw bad('Salve as configurações e os destinatários antes de enviar o resumo.');
   if (!settings.recipients?.length) throw bad('Cadastre ao menos um destinatário e salve as configurações antes de enviar.');
@@ -364,10 +364,26 @@ app.post('/api/gmail/send', requireRole('admin'), asyncRoute(async (_req, res) =
         ORDER BY e.id,d.document_type,d.issue_date DESC,d.updated_at DESC
        ) SELECT * FROM latest WHERE "expiresOn" BETWEEN $1::date AND $2::date`, [today, upperBound],
     );
-    let driveDocs = [];
-    stage = 'consultar documentos do Drive';
     const { rows: [driveConnection] } = await pool.query('SELECT id FROM google_drive_connection WHERE id=true');
-    if (driveConnection) driveDocs = await findDriveDocumentsExpiring(today, upperBound);
+    let driveDocs = [];
+    if (driveConnection) {
+      stage = 'validar os resultados já consultados no Drive';
+      const suppliedDriveDocs = req.body?.driveDocuments;
+      if (!Array.isArray(suppliedDriveDocs) || suppliedDriveDocs.length > 5000) {
+        throw Object.assign(new Error('Conclua a varredura do Drive na tela antes de enviar o resumo.'), { status: 400, expose: true });
+      }
+      const isValidDriveDocument = (document) => {
+        const fields = ['company', 'work', 'employee', 'document'];
+        if (!document || fields.some((field) => typeof document[field] !== 'string' || !document[field].trim() || document[field].length > 300)) return false;
+        if (typeof document.expiresOn !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(document.expiresOn)) return false;
+        const parsed = new Date(`${document.expiresOn}T12:00:00Z`);
+        return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === document.expiresOn;
+      };
+      if (suppliedDriveDocs.some((document) => !isValidDriveDocument(document))) {
+        throw Object.assign(new Error('Os resultados da varredura do Drive estão inválidos. Atualize a consulta e tente novamente.'), { status: 400, expose: true });
+      }
+      driveDocs = suppliedDriveDocs.filter((document) => document.expiresOn >= today && document.expiresOn <= upperBound);
+    }
     const documents = [...internalDocs, ...driveDocs].sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
     stage = 'enviar a mensagem pelo Gmail';
     await sendGmailMessage(makeEmailRaw(settings, settings.recipients, documents));

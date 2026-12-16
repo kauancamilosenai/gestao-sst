@@ -1018,7 +1018,27 @@ function manualSummaryScanState() {
     return { ready: false, message: 'Aguarde a varredura dos colaboradores ativos e PJ terminar.' };
   }
   if (driveValidityProgress.errorCount) return { ready: false, message: 'A varredura terminou com falhas; o resumo fica bloqueado até uma consulta completa.' };
+  const eligibleEmployees = driveEmployeeDirectory.employees.filter((employee) => !employee.ignored && (employee.status === 'active' || employee.status === 'pj'));
+  if (eligibleEmployees.some((employee) => !driveEmployeeDirectory.validityByEmployee[employee.directoryKey]?.complete)) {
+    return { ready: false, message: 'Há pastas de colaboradores sem validação completa; conclua a varredura antes de enviar.' };
+  }
   return { ready: true, message: 'Varredura concluída. O resumo usará os destinatários e opções salvos.' };
+}
+
+function scannedDriveDocumentsForSummary() {
+  if (!driveConnected) return [];
+  const upperBound = addDays(todayISO(), Number(data.notifications.daysBefore) || 60);
+  return driveEmployeeDirectory.employees
+    .filter((employee) => !employee.ignored && (employee.status === 'active' || employee.status === 'pj'))
+    .flatMap((employee) => (driveEmployeeDirectory.validityByEmployee[employee.directoryKey]?.expiringDocuments || [])
+      .filter((document) => document.expiresOn <= upperBound)
+      .map((document) => ({
+        company: employee.companyName || 'Empreiteira',
+        work: employee.workName || 'Obra',
+        employee: employee.name || 'Colaborador',
+        document: document.document || 'Documento',
+        expiresOn: document.expiresOn,
+      })));
 }
 
 function refreshManualSummaryButton() {
@@ -2544,7 +2564,7 @@ async function sendGmailSummary(button) {
   button.disabled = true;
   button.textContent = 'Enviando resumo…';
   try {
-    const result = await apiRequest('/gmail/send', { method: 'POST', body: {} });
+    const result = await apiRequest('/gmail/send', { method: 'POST', body: { driveDocuments: scannedDriveDocumentsForSummary() } });
     showToast(`Resumo enviado para ${result.recipientCount} destinatário(s), com ${result.documentCount} documento(s).`);
   } catch (error) {
     reportApiError(error);

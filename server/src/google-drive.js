@@ -250,7 +250,7 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
         // cannot be counted as separate, expired document types.
         const documentKey = folder.documentFolderId || documentType;
         const candidates = documentsByEmployee.get(folder.employeeId).get(documentKey) || [];
-        candidates.push({ name: entry.name, issueDate: dateDetails?.issueDate || null, months: Number(rule?.months ?? 24) });
+        candidates.push({ name: entry.name, document: docFolder?.name || documentType, issueDate: dateDetails?.issueDate || null, months: Number(rule?.months ?? 24) });
         documentsByEmployee.get(folder.employeeId).set(documentKey, candidates);
       }
     }
@@ -266,6 +266,7 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
       if (employee.registrationFiles) employee.valid += 1;
       else if (employee.complete) employee.invalid += 1;
     }
+    employee.expiringDocuments = [];
     for (const candidates of documents.values()) {
       const dated = candidates.filter((candidate) => candidate.issueDate).sort((a, b) => b.issueDate.localeCompare(a.issueDate));
       const latest = dated[0];
@@ -273,7 +274,11 @@ async function summarizeEmployeeFolders(accessToken, employeeRootFolderId, today
       else {
         const expiresOn = addValidityMonths(latest.issueDate, latest.months);
         if (expiresOn < today) { employee.invalid += 1; employee.expired += 1; }
-        else if (expiresOn <= addTwoMonths(today)) employee.expiring += 1;
+        else if (expiresOn <= addDaysForSummary(today, 90)) {
+          employee.expiringDocuments.push({ document: latest.document, expiresOn });
+          if (expiresOn <= addTwoMonths(today)) employee.expiring += 1;
+          else employee.valid += 1;
+        }
         else employee.valid += 1;
       }
     }
@@ -287,6 +292,12 @@ function addValidityMonths(isoDate, months) {
   const target = new Date(Date.UTC(year, month - 1 + months, 1));
   const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
   return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+}
+
+function addDaysForSummary(isoDate, days) {
+  const date = new Date(`${isoDate}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
 }
 
 export async function findDriveDocumentsExpiring(today, upperBound) {
