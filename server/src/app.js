@@ -358,7 +358,7 @@ app.post('/api/gmail/send', requireRole('admin'), asyncRoute(async (_req, res) =
     const { rows: internalDocs } = await pool.query(
       `WITH latest AS (
         SELECT DISTINCT ON (e.id,d.document_type) c.name AS company,e.full_name AS employee,d.document_type AS document,
-          d.expires_on::text AS "expiresOn"
+          d.expires_on AS "expiresOn"
         FROM documents d JOIN employees e ON e.id=d.employee_id JOIN contractors c ON c.id=e.contractor_id
         WHERE e.status='active' AND c.status='active' AND c.ignored=false
         ORDER BY e.id,d.document_type,d.issue_date DESC,d.updated_at DESC
@@ -405,7 +405,7 @@ app.get('/api/notifications/cron', asyncRoute(async (req, res) => {
     const { rows: internalDocs } = await pool.query(
       `WITH latest AS (
         SELECT DISTINCT ON (e.id,d.document_type) c.name AS company,e.full_name AS employee,d.document_type AS document,
-          d.expires_on::text AS "expiresOn"
+          d.expires_on AS "expiresOn"
         FROM documents d JOIN employees e ON e.id=d.employee_id JOIN contractors c ON c.id=e.contractor_id
         WHERE e.status='active' AND c.status='active' AND c.ignored=false
         ORDER BY e.id,d.document_type,d.issue_date DESC,d.updated_at DESC
