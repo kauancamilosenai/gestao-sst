@@ -1668,8 +1668,8 @@ function renderDriveCompanyDrawer(companyFolderId) {
 
 function renderGmailSettingsPage() {
   const connection = isAdmin
-    ? '<div class="settings-group" id="gmail-connection-status"><h3>Conferindo conexão do Gmail…</h3><button class="button button-primary" data-action="connect-gmail">Conectar Gmail para envio</button><button class="button button-light" data-action="disconnect-gmail" hidden>Desconectar Gmail</button><small>Permissão solicitada: somente enviar e-mails.</small></div>'
-    : '<div class="settings-group"><h3>Conexão do Gmail</h3><small>Um administrador configura a conta que enviará os avisos.</small></div>';
+    ? '<div class="settings-group" id="gmail-connection-status"><h3>Conferindo conexão do Gmail…</h3><button class="button button-primary" data-action="connect-gmail">Conectar Gmail para envio</button><button class="button button-light" data-action="disconnect-gmail" hidden>Desconectar Gmail</button><small>Permissões: enviar e-mails e identificar o endereço da conta conectada.</small><p class="gmail-account-email" data-gmail-account-email hidden></p></div>'
+    : '<div class="settings-group" id="gmail-connection-status"><h3>Conexão do Gmail</h3><small>Um administrador configura a conta que enviará os avisos.</small></div>';
   const testEmail = isAdmin ? '<div class="settings-group"><h3>Testar envio</h3><small>Envie uma mensagem de teste para um endereço escolhido. Isso não ativa os avisos automáticos.</small><label>Enviar teste para<input name="testRecipient" type="email" maxlength="254" placeholder="voce@empresa.com.br" required></label><button class="button button-light" type="button" data-action="send-gmail-test" disabled>Enviar e-mail de teste</button></div>' : '';
   return `<div class="gmail-settings-page">
     <div class="page-lead"><p>Configure a conexão, os destinatários e os avisos de vencimento do sistema.</p><button class="button button-light" type="button" data-page="settings">← Voltar para configurações</button></div>
@@ -2556,10 +2556,21 @@ async function loadGmailStatus() {
     const label = document.querySelector('#gmail-connection-label');
     if (label) label.textContent = status.connected ? 'GMAIL CONECTADO' : 'GMAIL NÃO CONECTADO';
     target.querySelector('h3').textContent = status.connected ? 'Gmail conectado' : status.configured ? 'Gmail pronto para conectar' : 'Aguardando configuração do OAuth';
+    const accountEmail = target.querySelector('[data-gmail-account-email]');
+    if (accountEmail) {
+      accountEmail.hidden = !status.connected;
+      accountEmail.textContent = status.accountEmail
+        ? `Conta conectada: ${status.accountEmail}`
+        : 'Conta conectada sem endereço identificado. Reconecte o Gmail para exibi-lo.';
+    }
     target.querySelector('small').textContent = status.connected
-      ? 'Conta autorizada a enviar mensagens; nenhum aviso automático foi ativado.'
+      ? 'Conta autorizada; nenhum aviso automático foi ativado.'
       : status.configured ? 'A conexão solicitará somente a permissão de envio.' : 'Configure GOOGLE_GMAIL_REDIRECT_URI no Vercel e no Google Cloud.';
-    target.querySelector('[data-action="connect-gmail"]')?.toggleAttribute('hidden', !status.configured || status.connected || !isAdmin);
+    const connectButton = target.querySelector('[data-action="connect-gmail"]');
+    if (connectButton) {
+      connectButton.hidden = !status.configured || !isAdmin || (status.connected && Boolean(status.accountEmail));
+      connectButton.textContent = status.connected ? 'Reconectar Gmail para identificar a conta' : 'Conectar Gmail para envio';
+    }
     target.querySelector('[data-action="disconnect-gmail"]')?.toggleAttribute('hidden', !status.connected || !isAdmin);
     updateGmailTestButton();
   } catch (error) {

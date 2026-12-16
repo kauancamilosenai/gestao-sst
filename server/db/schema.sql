@@ -116,9 +116,12 @@ CREATE TABLE IF NOT EXISTS google_drive_connection (
 CREATE TABLE IF NOT EXISTS google_gmail_connection (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),
   refresh_token text NOT NULL,
+  account_email text,
   connected_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
   connected_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE google_gmail_connection ADD COLUMN IF NOT EXISTS account_email text;
 
 CREATE TABLE IF NOT EXISTS email_notification_settings (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),

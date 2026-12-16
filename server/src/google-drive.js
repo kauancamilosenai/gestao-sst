@@ -3,6 +3,8 @@ import { pool } from './db.js';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
+const GMAIL_EMAIL_SCOPE = 'https://www.googleapis.com/auth/userinfo.email';
+const GMAIL_OAUTH_SCOPE = `openid ${GMAIL_EMAIL_SCOPE} ${GMAIL_SEND_SCOPE}`;
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_FIELDS = 'files(id,name,mimeType,modifiedTime,webViewLink,parents,size),nextPageToken';
@@ -468,9 +470,10 @@ async function assertFolderReadableForUser(user, accessToken, folderId, allowedR
 
 export function registerGoogleDriveRoutes(app, asyncRoute) {
   app.get('/api/gmail/status', asyncRoute(async (_req, res) => {
-    const { rows: [connection] } = await pool.query('SELECT connected_at FROM google_gmail_connection WHERE id=true');
+    const { rows: [connection] } = await pool.query('SELECT connected_at,account_email FROM google_gmail_connection WHERE id=true');
     const status = { configured: Boolean(process.env.GOOGLE_GMAIL_REDIRECT_URI), connected: Boolean(connection), connectedAt: connection?.connected_at || null };
     if (_req.user?.role === 'admin') {
+      status.accountEmail = connection?.account_email || null;
       const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true');
       status.notifications = settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly' };
     }
@@ -483,9 +486,9 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const { clientId, redirectUri } = gmailConfig();
     const state = randomBytes(32).toString('base64url');
     await pool.query('DELETE FROM google_drive_oauth_states WHERE expires_at<=now()');
-    await pool.query('INSERT INTO google_drive_oauth_states(state_hash,user_id,scope,expires_at) VALUES($1,$2,$3,now()+interval \'10 minutes\')', [hash(state), req.user.id, GMAIL_SEND_SCOPE]);
+    await pool.query('INSERT INTO google_drive_oauth_states(state_hash,user_id,scope,expires_at) VALUES($1,$2,$3,now()+interval \'10 minutes\')', [hash(state), req.user.id, GMAIL_OAUTH_SCOPE]);
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-    for (const [key, value] of Object.entries({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: GMAIL_SEND_SCOPE, access_type: 'offline', prompt: 'consent', state })) url.searchParams.set(key, value);
+    for (const [key, value] of Object.entries({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: GMAIL_OAUTH_SCOPE, access_type: 'offline', prompt: 'consent', state })) url.searchParams.set(key, value);
     res.json({ url: url.toString() });
   }));
 
@@ -493,7 +496,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     if (req.query.error) return res.redirect('/#gmail-error');
     const state = String(req.query.state || '');
     if (!state || !req.query.code) return res.status(400).send('Parâmetros OAuth inválidos.');
-    const { rows: [oauthState] } = await pool.query('DELETE FROM google_drive_oauth_states WHERE state_hash=$1 AND expires_at>now() AND scope=$2 RETURNING user_id', [hash(state), GMAIL_SEND_SCOPE]);
+    const { rows: [oauthState] } = await pool.query('DELETE FROM google_drive_oauth_states WHERE state_hash=$1 AND expires_at>now() AND scope=$2 RETURNING user_id', [hash(state), GMAIL_OAUTH_SCOPE]);
     if (!oauthState) return res.status(403).send('Solicitação OAuth expirada ou inválida.');
     const { rows: [user] } = await pool.query('SELECT id,role,active FROM app_users WHERE id=$1', [oauthState.user_id]);
     if (!user?.active || user.role !== 'admin') return res.status(403).send('É necessário um administrador ativo para conectar o Gmail.');
@@ -503,15 +506,28 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       tokenResponse = await googleRequest(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code: String(req.query.code), client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code' }) });
     } catch { return res.redirect('/#gmail-error'); }
     const tokens = await tokenResponse.json();
-    if (!String(tokens.scope || '').split(/\s+/).includes(GMAIL_SEND_SCOPE)) return res.redirect('/#gmail-error');
+    const grantedScopes = String(tokens.scope || '').split(/\s+/);
+    if (![GMAIL_SEND_SCOPE, GMAIL_EMAIL_SCOPE, 'openid'].every((scope) => grantedScopes.includes(scope))) return res.redirect('/#gmail-error');
+    let accountEmail;
+    try {
+      const profileResponse = await googleRequest('https://openidconnect.googleapis.com/v1/userinfo', {
+        headers: { Authorization: `Bearer ${tokens.access_token}` },
+      });
+      const profile = await profileResponse.json();
+      accountEmail = String(profile.email || '').trim().toLowerCase();
+      if (!accountEmail || profile.email_verified !== true) return res.redirect('/#gmail-error');
+    } catch (error) {
+      console.error('Não foi possível identificar a conta Gmail conectada.', error);
+      return res.redirect('/#gmail-error');
+    }
     let refreshToken = tokens.refresh_token;
     if (!refreshToken) {
       const { rows: [existing] } = await pool.query('SELECT refresh_token FROM google_gmail_connection WHERE id=true');
       if (!existing) return res.redirect('/#gmail-error');
       refreshToken = decryptToken(existing.refresh_token, key);
     }
-    await pool.query(`INSERT INTO google_gmail_connection(id,refresh_token,connected_by_user_id) VALUES(true,$1,$2)
-      ON CONFLICT(id) DO UPDATE SET refresh_token=EXCLUDED.refresh_token,connected_by_user_id=EXCLUDED.connected_by_user_id,connected_at=now()`, [encryptToken(refreshToken, key), user.id]);
+    await pool.query(`INSERT INTO google_gmail_connection(id,refresh_token,account_email,connected_by_user_id) VALUES(true,$1,$2,$3)
+      ON CONFLICT(id) DO UPDATE SET refresh_token=EXCLUDED.refresh_token,account_email=EXCLUDED.account_email,connected_by_user_id=EXCLUDED.connected_by_user_id,connected_at=now()`, [encryptToken(refreshToken, key), accountEmail, user.id]);
     res.redirect('/#gmail-connected');
   }));
 
