@@ -1623,7 +1623,7 @@ function renderSettingsModal() {
     ? '<div class="settings-group" id="gmail-connection-status"><h3>Conferindo conexão do Gmail…</h3><button class="button button-primary" data-action="connect-gmail">Conectar Gmail para envio</button><button class="button button-light" data-action="disconnect-gmail" hidden>Desconectar Gmail</button><small>Permissão solicitada: somente enviar e-mails.</small></div>'
     : '<div class="settings-group"><h3>Conexão do Gmail</h3><small>Um administrador configura a conta que enviará os avisos.</small></div>';
   const testEmail = isAdmin ? '<div class="settings-group"><h3>Testar envio</h3><small>Envie uma mensagem de teste para um endereço escolhido. Isso não ativa os avisos automáticos.</small><label>Enviar teste para<input name="testRecipient" type="email" maxlength="254" placeholder="voce@empresa.com.br" required></label><button class="button button-light" type="button" data-action="send-gmail-test" disabled>Enviar e-mail de teste</button></div>' : '';
-  return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações de notificações"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow" id="gmail-connection-label">GMAIL</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Avisos de vencimento</h2><p>Configure o resumo de documentos próximos do vencimento.</p></div><div class="drawer-body">${connection}${testEmail}<form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Informe os endereços separados por vírgula.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br" ${isAdmin ? '' : 'disabled'}></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}" ${isAdmin ? '' : 'disabled'}></label><label>Mensagem de abertura<textarea name="intro" rows="3" ${isAdmin ? '' : 'disabled'}>${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore" ${isAdmin ? '' : 'disabled'}><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency" ${isAdmin ? '' : 'disabled'}><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label>${isAdmin ? `<label class="accessibility-option"><span><strong>Ativar envio automático</strong><small>Resumo enviado pelo Gmail conectado; você pode desligar quando quiser.</small></span><input type="checkbox" name="enabled" ${data.notifications.enabled ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label>` : ''}<button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">O agendamento verifica os documentos diariamente; na frequência semanal, o resumo sai às segundas-feiras.</p>${isAdmin ? '<button class="button button-primary" style="width:100%" type="submit">Salvar configurações</button>' : ''}</form></div></section></div>`;
+  return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações de notificações"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow" id="gmail-connection-label">GMAIL</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Avisos de vencimento</h2><p>Configure o resumo de documentos próximos do vencimento.</p></div><div class="drawer-body">${connection}${testEmail}<form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Informe os endereços separados por vírgula.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br" ${isAdmin ? '' : 'disabled'}></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}" ${isAdmin ? '' : 'disabled'}></label><label>Mensagem de abertura<textarea name="intro" rows="3" ${isAdmin ? '' : 'disabled'}>${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore" ${isAdmin ? '' : 'disabled'}><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency" ${isAdmin ? '' : 'disabled'}><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label>${isAdmin ? `<label class="accessibility-option"><span><strong>Ativar envio automático</strong><small>Resumo enviado pelo Gmail conectado; você pode desligar quando quiser.</small></span><input type="checkbox" name="enabled" ${data.notifications.enabled ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label>` : ''}<button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">O agendamento verifica os documentos diariamente; na frequência semanal, o resumo sai às segundas-feiras.</p>${isAdmin ? '<p class="settings-note">O envio manual usa os destinatários e as opções salvos acima.</p><button class="button button-light" style="width:100%;margin-bottom:8px" type="button" data-action="send-gmail-summary">Enviar resumo agora</button><button class="button button-primary" style="width:100%" type="submit">Salvar configurações</button>' : ''}</form></div></section></div>`;
 }
 
 function renderAccessibilityModal() {
@@ -2318,7 +2318,7 @@ document.addEventListener('input', (event) => {
 });
 
 document.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-action="connect-drive"], [data-action="disconnect-drive"], [data-action="connect-gmail"], [data-action="disconnect-gmail"], [data-action="send-gmail-test"]');
+  const button = event.target.closest('[data-action="connect-drive"], [data-action="disconnect-drive"], [data-action="connect-gmail"], [data-action="disconnect-gmail"], [data-action="send-gmail-test"], [data-action="send-gmail-summary"]');
   if (!button) return;
   event.preventDefault();
   if (button.dataset.action === 'connect-drive') connectDrive();
@@ -2326,6 +2326,7 @@ document.addEventListener('click', (event) => {
   if (button.dataset.action === 'connect-gmail') connectGmail();
   if (button.dataset.action === 'disconnect-gmail') disconnectGmail();
   if (button.dataset.action === 'send-gmail-test') sendGmailTest(button);
+  if (button.dataset.action === 'send-gmail-summary') sendGmailSummary(button);
 });
 
 document.addEventListener('keydown', (event) => {
@@ -2494,6 +2495,21 @@ async function sendGmailTest(button) {
     reportApiError(error);
   } finally {
     if (button.isConnected) updateGmailTestButton();
+  }
+}
+
+async function sendGmailSummary(button) {
+  if (!isAdmin) { showToast('Somente administradores podem enviar o resumo.'); return; }
+  if (button.disabled) return;
+  button.disabled = true;
+  button.textContent = 'Enviando resumo…';
+  try {
+    const result = await apiRequest('/gmail/send', { method: 'POST', body: {} });
+    showToast(`Resumo enviado para ${result.recipientCount} destinatário(s), com ${result.documentCount} documento(s).`);
+  } catch (error) {
+    reportApiError(error);
+  } finally {
+    if (button.isConnected) { button.disabled = false; button.textContent = 'Enviar resumo agora'; }
   }
 }
 

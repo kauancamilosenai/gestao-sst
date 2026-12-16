@@ -313,8 +313,8 @@ function makeEmailRaw(settings, recipients, documents) {
   const subject = `=?UTF-8?B?${Buffer.from(settings.subject, 'utf8').toString('base64')}?=`;
   const displayDate = (value) => { const [year, month, day] = String(value).slice(0, 10).split('-'); return `${day}/${month}/${year}`; };
   const lines = documents.map((item) => `- ${item.employee} | ${item.company} | ${item.work || '—'} | ${item.document} | vence em ${displayDate(item.expiresOn)}`);
-  const plain = `${settings.intro}\n\nDocumentos com vencimento nos próximos ${settings.daysBefore} dias:\n\n${lines.join('\n')}\n\nResumo gerado pelo Gestão SST.`;
-  const htmlRows = documents.map((item) => `<tr><td>${escapeEmailHtml(item.employee)}</td><td>${escapeEmailHtml(item.company)}</td><td>${escapeEmailHtml(item.work || '—')}</td><td>${escapeEmailHtml(item.document)}</td><td>${escapeEmailHtml(displayDate(item.expiresOn))}</td></tr>`).join('');
+  const plain = `${settings.intro}\n\nDocumentos com vencimento nos próximos ${settings.daysBefore} dias:\n\n${lines.join('\n') || 'Nenhum documento vence no período selecionado.'}\n\nResumo gerado pelo Gestão SST.`;
+  const htmlRows = documents.map((item) => `<tr><td>${escapeEmailHtml(item.employee)}</td><td>${escapeEmailHtml(item.company)}</td><td>${escapeEmailHtml(item.work || '—')}</td><td>${escapeEmailHtml(item.document)}</td><td>${escapeEmailHtml(displayDate(item.expiresOn))}</td></tr>`).join('') || '<tr><td colspan="5">Nenhum documento vence no período selecionado.</td></tr>';
   const html = `<div style="font-family:Arial,sans-serif;color:#26352d"><p>${escapeEmailHtml(settings.intro).replaceAll('\n', '<br>')}</p><p>Documentos com vencimento nos próximos ${settings.daysBefore} dias:</p><table cellpadding="8" cellspacing="0" border="1" style="border-collapse:collapse;border-color:#dce6dd"><thead><tr><th>Colaborador</th><th>Empreiteira</th><th>Obra</th><th>Documento</th><th>Vencimento</th></tr></thead><tbody>${htmlRows}</tbody></table><p>Resumo gerado pelo Gestão SST.</p></div>`;
   const [to, ...bcc] = recipients;
   const headers = [`To: ${to}`, ...(bcc.length ? [`Bcc: ${bcc.join(', ')}`] : []), `Subject: ${subject}`, 'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${boundary}"`].join('\r\n');
@@ -343,6 +343,31 @@ app.post('/api/gmail/status', requireRole('admin'), asyncRoute(async (req, res) 
   if (!gmail) throw bad('Conecte o Gmail remetente antes de enviar o teste.');
   await sendGmailMessage(makeGmailTestRaw(recipient));
   res.json({ sent: true, recipient });
+}));
+
+app.post('/api/gmail/send', requireRole('admin'), asyncRoute(async (_req, res) => {
+  const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore" FROM email_notification_settings WHERE id=true');
+  if (!settings) throw bad('Salve as configurações e os destinatários antes de enviar o resumo.');
+  if (!settings.recipients?.length) throw bad('Cadastre ao menos um destinatário e salve as configurações antes de enviar.');
+  const { rows: [gmail] } = await pool.query('SELECT id FROM google_gmail_connection WHERE id=true');
+  if (!gmail) throw bad('Conecte o Gmail remetente antes de enviar o resumo.');
+  const today = saoPauloToday();
+  const upperBound = addDaysIso(today, Number(settings.daysBefore));
+  const { rows: internalDocs } = await pool.query(
+    `WITH latest AS (
+      SELECT DISTINCT ON (e.id,d.document_type) c.name AS company,e.full_name AS employee,d.document_type AS document,
+        d.expires_on::text AS "expiresOn"
+      FROM documents d JOIN employees e ON e.id=d.employee_id JOIN contractors c ON c.id=e.contractor_id
+      WHERE e.status='active' AND c.status='active' AND c.ignored=false
+      ORDER BY e.id,d.document_type,d.issue_date DESC,d.updated_at DESC
+     ) SELECT * FROM latest WHERE "expiresOn" BETWEEN $1::date AND $2::date`, [today, upperBound],
+  );
+  let driveDocs = [];
+  const { rows: [driveConnection] } = await pool.query('SELECT id FROM google_drive_connection WHERE id=true');
+  if (driveConnection) driveDocs = await findDriveDocumentsExpiring(today, upperBound);
+  const documents = [...internalDocs, ...driveDocs].sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
+  await sendGmailMessage(makeEmailRaw(settings, settings.recipients, documents));
+  res.json({ sent: true, documentCount: documents.length, recipientCount: settings.recipients.length });
 }));
 
 function saoPauloToday() {
