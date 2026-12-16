@@ -1677,13 +1677,47 @@ function renderGmailSettingsPage() {
       <div class="gmail-settings-heading"><span class="eyebrow" id="gmail-connection-label">GMAIL</span><h2>Avisos de vencimento</h2><p>Configure o resumo de documentos próximos do vencimento.</p></div>
       <div class="gmail-settings-status-grid">${connection}${testEmail}</div>
       <form class="gmail-settings-form" data-form="notifications">
-        <div class="settings-group"><h3>Mensagem</h3><small>Informe os endereços separados por vírgula.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br" ${isAdmin ? '' : 'disabled'}></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}" ${isAdmin ? '' : 'disabled'}></label><label>Mensagem de abertura<textarea name="intro" rows="4" ${isAdmin ? '' : 'disabled'}>${escapeHtml(data.notifications.intro)}</textarea></label></div>
+        <div class="settings-group"><h3>Mensagem</h3><small>Adicione um ou mais endereços que receberão o resumo.</small><div class="recipient-fields" data-recipient-fields>${notificationRecipientFieldsMarkup()}</div>${isAdmin ? '<button class="button button-light" type="button" data-action="add-recipient">＋ Adicionar destinatário</button>' : ''}<label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}" ${isAdmin ? '' : 'disabled'}></label><label>Mensagem de abertura<textarea name="intro" rows="4" ${isAdmin ? '' : 'disabled'}>${escapeHtml(data.notifications.intro)}</textarea></label></div>
         <div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore" ${isAdmin ? '' : 'disabled'}><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency" ${isAdmin ? '' : 'disabled'}><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label>${isAdmin ? `<label class="accessibility-option"><span><strong>Ativar envio automático</strong><small>Resumo enviado pelo Gmail conectado; você pode desligar quando quiser.</small></span><input type="checkbox" name="enabled" ${data.notifications.enabled ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label>` : ''}<button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div>
         <p class="settings-note">O agendamento verifica os documentos diariamente; na frequência semanal, o resumo sai às segundas-feiras.</p>
         ${isAdmin ? '<div class="gmail-settings-actions"><div><p class="settings-note">O envio manual usa os destinatários e as opções salvos acima.</p><button class="button button-light" type="button" data-action="send-gmail-summary">Enviar resumo agora</button><small class="settings-note" data-summary-scan-status></small></div><button class="button button-primary" type="submit">Salvar configurações</button></div>' : ''}
       </form>
     </section>
   </div>`;
+}
+
+function notificationRecipientValues(value = data.notifications.recipients) {
+  const recipients = Array.isArray(value) ? value : String(value || '').split(/[;,\s]+/);
+  const normalized = recipients.map((recipient) => String(recipient || '').trim()).filter(Boolean);
+  return (normalized.length ? normalized : ['']).slice(0, 25);
+}
+
+function notificationRecipientFieldsMarkup(value = data.notifications.recipients) {
+  return notificationRecipientValues(value).map((recipient, index) => `<div class="recipient-field"><label><span>Destinatário ${index + 1}</span><input name="recipient" type="email" maxlength="254" value="${escapeHtml(recipient)}" placeholder="equipe@empresa.com.br" ${isAdmin ? '' : 'disabled'}></label>${index ? '<button class="button button-light recipient-remove" type="button" data-action="remove-recipient" aria-label="Remover destinatário">Remover</button>' : ''}</div>`).join('');
+}
+
+function addNotificationRecipient() {
+  const container = document.querySelector('[data-recipient-fields]');
+  if (!container) return;
+  const fields = container.querySelectorAll('[name="recipient"]');
+  if (fields.length >= 25) { showToast('É possível cadastrar até 25 destinatários.'); return; }
+  const index = fields.length + 1;
+  const field = document.createElement('div');
+  field.className = 'recipient-field';
+  field.innerHTML = `<label><span>Destinatário ${index}</span><input name="recipient" type="email" maxlength="254" placeholder="equipe@empresa.com.br" ${isAdmin ? '' : 'disabled'}></label><button class="button button-light recipient-remove" type="button" data-action="remove-recipient" aria-label="Remover destinatário">Remover</button>`;
+  container.append(field);
+  field.querySelector('input')?.focus();
+}
+
+function removeNotificationRecipient(button) {
+  const container = button.closest('[data-recipient-fields]');
+  const field = button.closest('.recipient-field');
+  if (!container || !field) return;
+  field.remove();
+  [...container.querySelectorAll('.recipient-field')].forEach((row, index) => {
+    const label = row.querySelector('label span');
+    if (label) label.textContent = `Destinatário ${index + 1}`;
+  });
 }
 
 function renderAccessibilityModal() {
@@ -2268,6 +2302,8 @@ document.addEventListener('click', (event) => {
     applyAccessibilityPreferences(); renderDrawer();
   }
   else if (action === 'refresh-settings') { settingsDataLoaded = false; loadSettingsData(true); }
+  else if (action === 'add-recipient') addNotificationRecipient();
+  else if (action === 'remove-recipient') removeNotificationRecipient(button);
   else if (action === 'logout-other-sessions') endOtherSessions();
   else if (action === 'email-preview') { drawer = { type: 'email-preview' }; renderDrawer(); }
   else if (action === 'drive-info' && isAdmin) { drawer = { type: 'drive-info', folderId: 'root', folderName: 'Meu Drive', parentFolderId: '', sharedWithMe: false, folderTrail: [] }; renderDrawer(); loadDriveStatus(); }
@@ -2723,7 +2759,8 @@ async function loadNotificationsSettings() {
     const settings = status.notifications;
     if (!settings) throw new Error('A API não retornou as preferências de aviso.');
     data.notifications = { ...data.notifications, ...settings, recipients: (settings.recipients || []).join(', ') };
-    form.elements.recipients.value = data.notifications.recipients;
+    const recipients = form.querySelector('[data-recipient-fields]');
+    if (recipients) recipients.innerHTML = notificationRecipientFieldsMarkup(settings.recipients || []);
     form.elements.subject.value = data.notifications.subject;
     form.elements.intro.value = data.notifications.intro;
     form.elements.daysBefore.value = String(data.notifications.daysBefore);
@@ -2738,7 +2775,8 @@ async function saveNotifications(values, form) {
   if (!isAdmin) { showToast('Somente administradores podem salvar os avisos.'); return; }
   const next = {
     enabled: Boolean(form.elements.enabled?.checked),
-    recipients: String(values.recipients || '').trim(), subject: String(values.subject || '').trim(), intro: String(values.intro || '').trim(),
+    recipients: [...form.querySelectorAll('[name="recipient"]')].map((input) => input.value.trim()).filter(Boolean),
+    subject: String(values.subject || '').trim(), intro: String(values.intro || '').trim(),
     daysBefore: [30, 60, 90].includes(Number(values.daysBefore)) ? Number(values.daysBefore) : 60,
     frequency: values.frequency === 'daily' ? 'daily' : 'weekly',
   };
