@@ -1619,7 +1619,11 @@ function renderDriveCompanyDrawer(companyFolderId) {
 }
 
 function renderSettingsModal() {
-  return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações de notificações"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow" id="gmail-connection-label">GMAIL</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Avisos de vencimento</h2><p>Configure o resumo de documentos próximos do vencimento.</p></div><div class="drawer-body">${isAdmin ? '<div class="settings-group" id="gmail-connection-status"><h3>Conferindo conexão do Gmail…</h3><button class="button button-primary" data-action="connect-gmail">Conectar Gmail para envio</button><button class="button button-light" data-action="disconnect-gmail" hidden>Desconectar Gmail</button><small>Permissão solicitada: somente enviar e-mails.</small></div>' : '<div class="settings-group"><h3>Conexão do Gmail</h3><small>Um administrador configura a conta que enviará os avisos.</small></div>'}<form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Informe os endereços separados por vírgula.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br" ${isAdmin ? '' : 'disabled'}></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}" ${isAdmin ? '' : 'disabled'}></label><label>Mensagem de abertura<textarea name="intro" rows="3" ${isAdmin ? '' : 'disabled'}>${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore" ${isAdmin ? '' : 'disabled'}><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency" ${isAdmin ? '' : 'disabled'}><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label>${isAdmin ? `<label class="accessibility-option"><span><strong>Ativar envio automático</strong><small>Resumo enviado pelo Gmail conectado; você pode desligar quando quiser.</small></span><input type="checkbox" name="enabled" ${data.notifications.enabled ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label>` : ''}<button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">O agendamento verifica os documentos diariamente; na frequência semanal, o resumo sai às segundas-feiras.</p>${isAdmin ? '<button class="button button-primary" style="width:100%" type="submit">Salvar configurações</button>' : ''}</form></div></section></div>`;
+  const connection = isAdmin
+    ? '<div class="settings-group" id="gmail-connection-status"><h3>Conferindo conexão do Gmail…</h3><button class="button button-primary" data-action="connect-gmail">Conectar Gmail para envio</button><button class="button button-light" data-action="disconnect-gmail" hidden>Desconectar Gmail</button><small>Permissão solicitada: somente enviar e-mails.</small></div>'
+    : '<div class="settings-group"><h3>Conexão do Gmail</h3><small>Um administrador configura a conta que enviará os avisos.</small></div>';
+  const testEmail = isAdmin ? '<div class="settings-group"><h3>Testar envio</h3><small>Envie uma mensagem de teste para um endereço escolhido. Isso não ativa os avisos automáticos.</small><label>Enviar teste para<input name="testRecipient" type="email" maxlength="254" placeholder="voce@empresa.com.br" required></label><button class="button button-light" type="button" data-action="send-gmail-test" disabled>Enviar e-mail de teste</button></div>' : '';
+  return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações de notificações"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow" id="gmail-connection-label">GMAIL</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Avisos de vencimento</h2><p>Configure o resumo de documentos próximos do vencimento.</p></div><div class="drawer-body">${connection}${testEmail}<form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Informe os endereços separados por vírgula.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br" ${isAdmin ? '' : 'disabled'}></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}" ${isAdmin ? '' : 'disabled'}></label><label>Mensagem de abertura<textarea name="intro" rows="3" ${isAdmin ? '' : 'disabled'}>${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore" ${isAdmin ? '' : 'disabled'}><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency" ${isAdmin ? '' : 'disabled'}><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label>${isAdmin ? `<label class="accessibility-option"><span><strong>Ativar envio automático</strong><small>Resumo enviado pelo Gmail conectado; você pode desligar quando quiser.</small></span><input type="checkbox" name="enabled" ${data.notifications.enabled ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label>` : ''}<button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">O agendamento verifica os documentos diariamente; na frequência semanal, o resumo sai às segundas-feiras.</p>${isAdmin ? '<button class="button button-primary" style="width:100%" type="submit">Salvar configurações</button>' : ''}</form></div></section></div>`;
 }
 
 function renderAccessibilityModal() {
@@ -2310,13 +2314,14 @@ document.addEventListener('submit', (event) => {
 });
 
 document.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-action="connect-drive"], [data-action="disconnect-drive"], [data-action="connect-gmail"], [data-action="disconnect-gmail"]');
+  const button = event.target.closest('[data-action="connect-drive"], [data-action="disconnect-drive"], [data-action="connect-gmail"], [data-action="disconnect-gmail"], [data-action="send-gmail-test"]');
   if (!button) return;
   event.preventDefault();
   if (button.dataset.action === 'connect-drive') connectDrive();
   if (button.dataset.action === 'disconnect-drive') disconnectDrive();
   if (button.dataset.action === 'connect-gmail') connectGmail();
   if (button.dataset.action === 'disconnect-gmail') disconnectGmail();
+  if (button.dataset.action === 'send-gmail-test') sendGmailTest(button);
 });
 
 document.addEventListener('keydown', (event) => {
@@ -2455,6 +2460,7 @@ async function loadGmailStatus() {
       : status.configured ? 'A conexão solicitará somente a permissão de envio.' : 'Configure GOOGLE_GMAIL_REDIRECT_URI no Vercel e no Google Cloud.';
     target.querySelector('[data-action="connect-gmail"]')?.toggleAttribute('hidden', !status.configured || status.connected || !isAdmin);
     target.querySelector('[data-action="disconnect-gmail"]')?.toggleAttribute('hidden', !status.connected || !isAdmin);
+    target.querySelector('[data-action="send-gmail-test"]')?.toggleAttribute('disabled', !status.connected || !isAdmin);
   } catch (error) {
     const heading = target.querySelector('h3');
     if (heading) heading.textContent = `Não foi possível consultar o Gmail: ${error.message}`;
@@ -2470,6 +2476,21 @@ async function disconnectGmail() {
   if (!window.confirm('Desconectar o Gmail usado para enviar avisos?')) return;
   try { await apiRequest('/gmail/connection', { method: 'DELETE' }); await loadGmailStatus(); showToast('Gmail desconectado.'); }
   catch (error) { reportApiError(error); }
+}
+
+async function sendGmailTest(button) {
+  if (!isAdmin) { showToast('Somente administradores podem enviar o teste.'); return; }
+  const input = document.querySelector('[name="testRecipient"]');
+  if (!input?.reportValidity()) return;
+  button.disabled = true;
+  try {
+    const result = await apiRequest('/gmail/status', { method: 'POST', body: { recipient: input.value.trim() } });
+    showToast(`E-mail de teste enviado para ${result.recipient}.`);
+  } catch (error) {
+    reportApiError(error);
+  } finally {
+    if (button.isConnected) button.disabled = false;
+  }
 }
 
 async function disconnectDrive() {

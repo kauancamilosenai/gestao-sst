@@ -322,6 +322,29 @@ function makeEmailRaw(settings, recipients, documents) {
   return Buffer.from(`${headers}\r\n\r\n${body}`, 'utf8').toString('base64url');
 }
 
+function makeGmailTestRaw(recipient) {
+  const subject = `=?UTF-8?B?${Buffer.from('Teste do Gestão SST - Gmail conectado', 'utf8').toString('base64')}?=`;
+  const message = [
+    `To: ${recipient}`,
+    `Subject: ${subject}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    Buffer.from('Este é um e-mail de teste do Gestão SST. A conexão do Gmail está funcionando. Nenhum aviso automático foi ativado por este teste.', 'utf8').toString('base64'),
+  ].join('\r\n');
+  return Buffer.from(message, 'utf8').toString('base64url');
+}
+
+app.post('/api/gmail/status', requireRole('admin'), asyncRoute(async (req, res) => {
+  const recipient = String(req.body?.recipient || '').trim().toLowerCase();
+  if (recipient.length > 254 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(recipient)) throw bad('Informe um endereço de e-mail válido para o teste.');
+  const { rows: [gmail] } = await pool.query('SELECT id FROM google_gmail_connection WHERE id=true');
+  if (!gmail) throw bad('Conecte o Gmail remetente antes de enviar o teste.');
+  await sendGmailMessage(makeGmailTestRaw(recipient));
+  res.json({ sent: true, recipient });
+}));
+
 function saoPauloToday() {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
   return `${parts.find((part) => part.type === 'year').value}-${parts.find((part) => part.type === 'month').value}-${parts.find((part) => part.type === 'day').value}`;
