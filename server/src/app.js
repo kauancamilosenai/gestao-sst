@@ -292,8 +292,8 @@ for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api
   if (!subject || subject.length > 180 || !intro || intro.length > 2000 || ![30, 60, 90].includes(daysBefore)) throw bad('Confira assunto, mensagem e antecedência do aviso.');
   if (enabled && (!recipients.length || !process.env.CRON_SECRET)) throw bad('Para ativar os avisos, informe destinatários e configure CRON_SECRET no Vercel.');
   if (enabled) {
-    const { rows: [gmail] } = await pool.query('SELECT id FROM google_gmail_connection WHERE id=true');
-    if (!gmail) throw bad('Conecte o Gmail remetente antes de ativar os avisos.');
+    const { rows: [gmail] } = await pool.query('SELECT user_id FROM google_gmail_user_connections WHERE user_id=$1', [req.user.id]);
+    if (!gmail) throw bad('Conecte seu Gmail antes de ativar os avisos automáticos.');
   }
   const { rows: [saved] } = await pool.query(
     `INSERT INTO email_notification_settings(id,enabled,recipients,subject,intro,days_before,frequency,updated_by_user_id,updated_at)
@@ -336,21 +336,21 @@ function makeGmailTestRaw(recipient) {
   return Buffer.from(message, 'utf8').toString('base64url');
 }
 
-app.post('/api/gmail/status', requireRole('admin'), asyncRoute(async (req, res) => {
+app.post('/api/gmail/status', asyncRoute(async (req, res) => {
   const recipient = String(req.body?.recipient || '').trim().toLowerCase();
   if (recipient.length > 254 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(recipient)) throw bad('Informe um endereço de e-mail válido para o teste.');
-  const { rows: [gmail] } = await pool.query('SELECT id FROM google_gmail_connection WHERE id=true');
-  if (!gmail) throw bad('Conecte o Gmail remetente antes de enviar o teste.');
-  await sendGmailMessage(makeGmailTestRaw(recipient));
+  const { rows: [gmail] } = await pool.query('SELECT user_id FROM google_gmail_user_connections WHERE user_id=$1', [req.user.id]);
+  if (!gmail) throw bad('Conecte seu Gmail antes de enviar o teste.');
+  await sendGmailMessage(makeGmailTestRaw(recipient), req.user.id);
   res.json({ sent: true, recipient });
 }));
 
-app.post('/api/gmail/send', requireRole('admin'), asyncRoute(async (req, res) => {
+app.post('/api/gmail/send', asyncRoute(async (req, res) => {
   const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore" FROM email_notification_settings WHERE id=true');
   if (!settings) throw bad('Salve as configurações e os destinatários antes de enviar o resumo.');
   if (!settings.recipients?.length) throw bad('Cadastre ao menos um destinatário e salve as configurações antes de enviar.');
-  const { rows: [gmail] } = await pool.query('SELECT id FROM google_gmail_connection WHERE id=true');
-  if (!gmail) throw bad('Conecte o Gmail remetente antes de enviar o resumo.');
+  const { rows: [gmail] } = await pool.query('SELECT user_id FROM google_gmail_user_connections WHERE user_id=$1', [req.user.id]);
+  if (!gmail) throw bad('Conecte seu Gmail antes de enviar o resumo.');
   let stage = 'consultar documentos do banco';
   try {
     const today = saoPauloToday();
@@ -386,7 +386,7 @@ app.post('/api/gmail/send', requireRole('admin'), asyncRoute(async (req, res) =>
     }
     const documents = [...internalDocs, ...driveDocs].sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
     stage = 'enviar a mensagem pelo Gmail';
-    await sendGmailMessage(makeEmailRaw(settings, settings.recipients, documents));
+    await sendGmailMessage(makeEmailRaw(settings, settings.recipients, documents), req.user.id);
     res.json({ sent: true, documentCount: documents.length, recipientCount: settings.recipients.length });
   } catch (error) {
     console.error(`Envio manual do resumo: falha ao ${stage}.`, error);
@@ -403,7 +403,7 @@ function saoPauloToday() {
 app.get('/api/notifications/cron', asyncRoute(async (req, res) => {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || req.get('authorization') !== `Bearer ${cronSecret}`) return res.sendStatus(401);
-  const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency FROM email_notification_settings WHERE id=true');
+  const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,updated_by_user_id AS "updatedByUserId" FROM email_notification_settings WHERE id=true');
   if (!settings?.enabled) return res.json({ status: 'disabled' });
   const today = saoPauloToday();
   const todayDay = new Date(`${today}T12:00:00Z`).getUTCDay();
@@ -431,7 +431,7 @@ app.get('/api/notifications/cron', asyncRoute(async (req, res) => {
     const { rows: [driveConnection] } = await pool.query('SELECT id FROM google_drive_connection WHERE id=true');
     if (driveConnection) driveDocs = await findDriveDocumentsExpiring(today, upperBound);
     const allDocs = [...internalDocs, ...driveDocs].sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
-    if (allDocs.length) await sendGmailMessage(makeEmailRaw(settings, settings.recipients, allDocs));
+    if (allDocs.length) await sendGmailMessage(makeEmailRaw(settings, settings.recipients, allDocs), settings.updatedByUserId);
     await pool.query("UPDATE email_notification_runs SET status='sent',document_count=$2,finished_at=now() WHERE period_key=$1", [periodKey, allDocs.length]);
     res.json({ status: 'sent', documentCount: allDocs.length, recipientCount: settings.recipients.length, period: periodKey });
   } catch (error) {

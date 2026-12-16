@@ -32,10 +32,11 @@ function gmailConfig() {
   return { clientId, clientSecret, redirectUri, key };
 }
 
-export async function sendGmailMessage(rawMessage) {
+export async function sendGmailMessage(rawMessage, userId) {
+  if (!userId) throw Object.assign(new Error('Não há usuário definido como remetente do Gmail.'), { status: 503, expose: true });
   const { clientId, clientSecret, key } = gmailConfig();
-  const { rows: [connection] } = await pool.query('SELECT refresh_token FROM google_gmail_connection WHERE id=true');
-  if (!connection) throw Object.assign(new Error('Conecte a conta Gmail remetente antes de ativar os avisos.'), { status: 503, expose: true });
+  const { rows: [connection] } = await pool.query('SELECT refresh_token FROM google_gmail_user_connections WHERE user_id=$1', [userId]);
+  if (!connection) throw Object.assign(new Error('Conecte o Gmail do usuário remetente antes de enviar.'), { status: 503, expose: true });
   let refreshToken;
   try { refreshToken = decryptToken(connection.refresh_token, key); }
   catch {
@@ -469,11 +470,11 @@ async function assertFolderReadableForUser(user, accessToken, folderId, allowedR
 }
 
 export function registerGoogleDriveRoutes(app, asyncRoute) {
-  app.get('/api/gmail/status', asyncRoute(async (_req, res) => {
-    const { rows: [connection] } = await pool.query('SELECT connected_at,account_email FROM google_gmail_connection WHERE id=true');
+  app.get('/api/gmail/status', asyncRoute(async (req, res) => {
+    const { rows: [connection] } = await pool.query('SELECT connected_at,account_email FROM google_gmail_user_connections WHERE user_id=$1', [req.user.id]);
     const status = { configured: Boolean(process.env.GOOGLE_GMAIL_REDIRECT_URI), connected: Boolean(connection), connectedAt: connection?.connected_at || null };
-    if (_req.user?.role === 'admin') {
-      status.accountEmail = connection?.account_email || null;
+    status.accountEmail = connection?.account_email || null;
+    if (req.user?.role === 'admin') {
       const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true');
       status.notifications = settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly' };
     }
@@ -482,7 +483,6 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
   }));
 
   app.get('/api/gmail/connect', asyncRoute(async (req, res) => {
-    if (req.user?.role !== 'admin') return res.status(403).json({ error: 'Somente administradores podem conectar o Gmail.' });
     const { clientId, redirectUri } = gmailConfig();
     const state = randomBytes(32).toString('base64url');
     await pool.query('DELETE FROM google_drive_oauth_states WHERE expires_at<=now()');
@@ -499,7 +499,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const { rows: [oauthState] } = await pool.query('DELETE FROM google_drive_oauth_states WHERE state_hash=$1 AND expires_at>now() AND scope=$2 RETURNING user_id', [hash(state), GMAIL_OAUTH_SCOPE]);
     if (!oauthState) return res.status(403).send('Solicitação OAuth expirada ou inválida.');
     const { rows: [user] } = await pool.query('SELECT id,role,active FROM app_users WHERE id=$1', [oauthState.user_id]);
-    if (!user?.active || user.role !== 'admin') return res.status(403).send('É necessário um administrador ativo para conectar o Gmail.');
+    if (!user?.active) return res.status(403).send('É necessário um usuário ativo para conectar o Gmail.');
     const { clientId, clientSecret, redirectUri, key } = gmailConfig();
     let tokenResponse;
     try {
@@ -522,18 +522,17 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     }
     let refreshToken = tokens.refresh_token;
     if (!refreshToken) {
-      const { rows: [existing] } = await pool.query('SELECT refresh_token FROM google_gmail_connection WHERE id=true');
+      const { rows: [existing] } = await pool.query('SELECT refresh_token FROM google_gmail_user_connections WHERE user_id=$1', [user.id]);
       if (!existing) return res.redirect('/#gmail-error');
       refreshToken = decryptToken(existing.refresh_token, key);
     }
-    await pool.query(`INSERT INTO google_gmail_connection(id,refresh_token,account_email,connected_by_user_id) VALUES(true,$1,$2,$3)
-      ON CONFLICT(id) DO UPDATE SET refresh_token=EXCLUDED.refresh_token,account_email=EXCLUDED.account_email,connected_by_user_id=EXCLUDED.connected_by_user_id,connected_at=now()`, [encryptToken(refreshToken, key), accountEmail, user.id]);
+    await pool.query(`INSERT INTO google_gmail_user_connections(user_id,refresh_token,account_email) VALUES($1,$2,$3)
+      ON CONFLICT(user_id) DO UPDATE SET refresh_token=EXCLUDED.refresh_token,account_email=EXCLUDED.account_email,connected_at=now()`, [user.id, encryptToken(refreshToken, key), accountEmail]);
     res.redirect('/#gmail-connected');
   }));
 
   app.delete('/api/gmail/connection', asyncRoute(async (req, res) => {
-    if (req.user?.role !== 'admin') return res.status(403).json({ error: 'Somente administradores podem desconectar o Gmail.' });
-    await pool.query('DELETE FROM google_gmail_connection WHERE id=true');
+    await pool.query('DELETE FROM google_gmail_user_connections WHERE user_id=$1', [req.user.id]);
     res.sendStatus(204);
   }));
 

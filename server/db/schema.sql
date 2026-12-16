@@ -123,6 +123,19 @@ CREATE TABLE IF NOT EXISTS google_gmail_connection (
 
 ALTER TABLE google_gmail_connection ADD COLUMN IF NOT EXISTS account_email text;
 
+CREATE TABLE IF NOT EXISTS google_gmail_user_connections (
+  user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
+  refresh_token text NOT NULL,
+  account_email text,
+  connected_at timestamptz NOT NULL DEFAULT now()
+);
+
+INSERT INTO google_gmail_user_connections(user_id,refresh_token,account_email,connected_at)
+SELECT connected_by_user_id,refresh_token,account_email,connected_at
+FROM google_gmail_connection WHERE connected_by_user_id IS NOT NULL
+ON CONFLICT(user_id) DO NOTHING;
+DELETE FROM google_gmail_connection;
+
 CREATE TABLE IF NOT EXISTS email_notification_settings (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),
   enabled boolean NOT NULL DEFAULT false,
