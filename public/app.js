@@ -2313,6 +2313,10 @@ document.addEventListener('submit', (event) => {
   if (form.dataset.form === 'drive-search' && values.query?.trim()) searchDriveFiles(values.query.trim());
 });
 
+document.addEventListener('input', (event) => {
+  if (event.target.matches('[name="testRecipient"]')) updateGmailTestButton();
+});
+
 document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-action="connect-drive"], [data-action="disconnect-drive"], [data-action="connect-gmail"], [data-action="disconnect-gmail"], [data-action="send-gmail-test"]');
   if (!button) return;
@@ -2460,7 +2464,7 @@ async function loadGmailStatus() {
       : status.configured ? 'A conexão solicitará somente a permissão de envio.' : 'Configure GOOGLE_GMAIL_REDIRECT_URI no Vercel e no Google Cloud.';
     target.querySelector('[data-action="connect-gmail"]')?.toggleAttribute('hidden', !status.configured || status.connected || !isAdmin);
     target.querySelector('[data-action="disconnect-gmail"]')?.toggleAttribute('hidden', !status.connected || !isAdmin);
-    target.querySelector('[data-action="send-gmail-test"]')?.toggleAttribute('disabled', !status.connected || !isAdmin);
+    updateGmailTestButton();
   } catch (error) {
     const heading = target.querySelector('h3');
     if (heading) heading.textContent = `Não foi possível consultar o Gmail: ${error.message}`;
@@ -2489,8 +2493,15 @@ async function sendGmailTest(button) {
   } catch (error) {
     reportApiError(error);
   } finally {
-    if (button.isConnected) button.disabled = false;
+    if (button.isConnected) updateGmailTestButton();
   }
+}
+
+function updateGmailTestButton() {
+  const input = document.querySelector('[name="testRecipient"]');
+  const button = document.querySelector('[data-action="send-gmail-test"]');
+  if (!button) return;
+  button.disabled = !isAdmin || !input?.value.trim() || !input.checkValidity();
 }
 
 async function disconnectDrive() {
