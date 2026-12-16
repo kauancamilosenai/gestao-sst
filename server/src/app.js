@@ -272,13 +272,13 @@ app.get('/api/dashboard', asyncRoute(async (_req, res) => {
   res.json({ ...summary, training_counts_by_month: trainings });
 }));
 
-app.get('/api/notifications/settings', requireRole('admin'), asyncRoute(async (_req, res) => {
+for (const route of ['/api/notifications/settings', '/api/gmail/settings']) app.get(route, requireRole('admin'), asyncRoute(async (_req, res) => {
   const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true');
   res.set('Cache-Control', 'no-store');
   res.json(settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly' });
 }));
 
-app.put('/api/notifications/settings', requireRole('admin'), asyncRoute(async (req, res) => {
+for (const route of ['/api/notifications/settings', '/api/gmail/settings']) app.put(route, requireRole('admin'), asyncRoute(async (req, res) => {
   const recipients = [...new Set((Array.isArray(req.body?.recipients) ? req.body.recipients : String(req.body?.recipients || '').split(/[;,\s]+/))
     .map((value) => String(value).trim().toLowerCase()).filter(Boolean))];
   if (recipients.length > 25 || recipients.some((email) => email.length > 254 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email))) {
