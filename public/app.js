@@ -363,6 +363,7 @@ async function revalidateDriveCompany(companyFolderId) {
   if (driveRevalidatingCompanies.has(companyFolderId)) return;
 
   driveRevalidatingCompanies.add(companyFolderId);
+  refreshManualSummaryButton();
   document.querySelectorAll('[data-action="revalidate-drive-company"]').forEach((button) => {
     if (button.dataset.id === companyFolderId) {
       button.disabled = true;
@@ -437,6 +438,7 @@ async function revalidateDriveCompany(companyFolderId) {
     reportApiError(error);
   } finally {
     driveRevalidatingCompanies.delete(companyFolderId);
+    refreshManualSummaryButton();
     if (page === 'companies') refreshDriveContractorValidityCells();
     else render();
   }
@@ -1001,6 +1003,31 @@ function driveValidityProgressMarkup() {
 function refreshDriveValidityProgress() {
   const host = document.querySelector('[data-drive-validation-progress]');
   if (host) host.innerHTML = driveValidityProgressMarkup();
+  refreshManualSummaryButton();
+}
+
+function manualSummaryScanState() {
+  if (!remoteDataLoaded) return { ready: false, message: 'Aguarde o carregamento dos documentos antes de enviar.' };
+  if (!driveConnected) return { ready: true, message: 'A consulta aos documentos do sistema está concluída.' };
+  if (driveEmployeeDirectory.error || driveValidityProgress.phase === 'error') {
+    return { ready: false, message: 'A varredura do Drive falhou; o resumo fica bloqueado até ela ser concluída.' };
+  }
+  if (driveRevalidatingCompanies.size || driveEmployeeDirectory.loading || driveEmployeeDirectory.validityLoading
+    || !driveEmployeeDirectory.loaded || !driveEmployeeDirectory.validityLoaded
+    || driveValidityProgress.phase !== 'complete') {
+    return { ready: false, message: 'Aguarde a varredura dos colaboradores ativos e PJ terminar.' };
+  }
+  if (driveValidityProgress.errorCount) return { ready: false, message: 'A varredura terminou com falhas; o resumo fica bloqueado até uma consulta completa.' };
+  return { ready: true, message: 'Varredura concluída. O resumo usará os destinatários e opções salvos.' };
+}
+
+function refreshManualSummaryButton() {
+  const button = document.querySelector('[data-action="send-gmail-summary"]');
+  const note = document.querySelector('[data-summary-scan-status]');
+  if (!button) return;
+  const state = manualSummaryScanState();
+  button.disabled = !state.ready || button.dataset.sending === 'true';
+  if (note) note.textContent = state.message;
 }
 
 function renderCompanies() {
@@ -1396,7 +1423,17 @@ function renderDrawer() {
   if (drawer.type === 'employee') overlayRoot.innerHTML = renderEmployeeDrawer(employeeById(drawer.id));
   if (drawer.type === 'company') overlayRoot.innerHTML = renderCompanyDrawer(companyById(drawer.id));
   if (drawer.type === 'drive-company') overlayRoot.innerHTML = renderDriveCompanyDrawer(drawer.companyFolderId);
-  if (drawer.type === 'settings') overlayRoot.innerHTML = renderSettingsModal();
+  if (drawer.type === 'settings') {
+    overlayRoot.innerHTML = renderSettingsModal();
+    const summaryButton = overlayRoot.querySelector('[data-action="send-gmail-summary"]');
+    if (summaryButton) {
+      const note = document.createElement('small');
+      note.className = 'settings-note';
+      note.dataset.summaryScanStatus = '';
+      summaryButton.insertAdjacentElement('afterend', note);
+      refreshManualSummaryButton();
+    }
+  }
   if (drawer.type === 'accessibility') overlayRoot.innerHTML = renderAccessibilityModal();
   if (drawer.type === 'email-preview') overlayRoot.innerHTML = renderEmailPreview();
   if (drawer.type === 'drive-info') overlayRoot.innerHTML = renderDriveInfo();
@@ -2500,7 +2537,10 @@ async function sendGmailTest(button) {
 
 async function sendGmailSummary(button) {
   if (!isAdmin) { showToast('Somente administradores podem enviar o resumo.'); return; }
-  if (button.disabled) return;
+  const scanState = manualSummaryScanState();
+  if (!scanState.ready) { showToast(scanState.message); return; }
+  if (button.disabled || button.dataset.sending === 'true') return;
+  button.dataset.sending = 'true';
   button.disabled = true;
   button.textContent = 'Enviando resumo…';
   try {
@@ -2509,7 +2549,11 @@ async function sendGmailSummary(button) {
   } catch (error) {
     reportApiError(error);
   } finally {
-    if (button.isConnected) { button.disabled = false; button.textContent = 'Enviar resumo agora'; }
+    if (button.isConnected) {
+      button.dataset.sending = 'false';
+      button.textContent = 'Enviar resumo agora';
+      refreshManualSummaryButton();
+    }
   }
 }
 
