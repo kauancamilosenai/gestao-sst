@@ -71,7 +71,8 @@ function initialState() {
   return {
     companies, employees, documents,
     notifications: {
-      recipients: 'sst@exemplo.com.br, equipe@exemplo.com.br',
+      enabled: false,
+      recipients: '',
       subject: 'Documentos próximos do vencimento',
       intro: 'Olá, equipe. Segue o resumo semanal de documentos que precisam de acompanhamento.',
       daysBefore: 60,
@@ -1618,7 +1619,7 @@ function renderDriveCompanyDrawer(companyFolderId) {
 }
 
 function renderSettingsModal() {
-  return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações de notificações"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow" id="gmail-connection-label">GMAIL</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Avisos de vencimento</h2><p>Configure o resumo de documentos próximos do vencimento.</p></div><div class="drawer-body">${isAdmin ? '<div class="settings-group" id="gmail-connection-status"><h3>Conferindo conexão do Gmail…</h3><button class="button button-primary" data-action="connect-gmail">Conectar Gmail para envio</button><button class="button button-light" data-action="disconnect-gmail" hidden>Desconectar Gmail</button><small>Permissão solicitada: somente enviar e-mails.</small></div>' : '<div class="settings-group"><h3>Conexão do Gmail</h3><small>Um administrador configura a conta que enviará os avisos.</small></div>'}<form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Personalize a prévia local do aviso.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br"></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}"></label><label>Mensagem de abertura<textarea name="intro" rows="3">${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore"><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency"><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label><button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">Ainda não há envio automático ativo. Salvar estas opções mantém o comportamento de prévia local.</p><button class="button button-primary" style="width:100%">Salvar configurações</button></form></div></section></div>`;
+  return `<div class="scrim" data-action="close-overlay"></div><div class="modal-surface"><section class="modal-box" role="dialog" aria-label="Configurações de notificações"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow" id="gmail-connection-label">GMAIL</span><button class="close-button" data-action="close-overlay">×</button></div><h2>Avisos de vencimento</h2><p>Configure o resumo de documentos próximos do vencimento.</p></div><div class="drawer-body">${isAdmin ? '<div class="settings-group" id="gmail-connection-status"><h3>Conferindo conexão do Gmail…</h3><button class="button button-primary" data-action="connect-gmail">Conectar Gmail para envio</button><button class="button button-light" data-action="disconnect-gmail" hidden>Desconectar Gmail</button><small>Permissão solicitada: somente enviar e-mails.</small></div>' : '<div class="settings-group"><h3>Conexão do Gmail</h3><small>Um administrador configura a conta que enviará os avisos.</small></div>'}<form data-form="notifications"><div class="settings-group"><h3>Mensagem</h3><small>Informe os endereços separados por vírgula.</small><label>Destinatários<input name="recipients" value="${escapeHtml(data.notifications.recipients)}" placeholder="equipe@empresa.com.br" ${isAdmin ? '' : 'disabled'}></label><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}" ${isAdmin ? '' : 'disabled'}></label><label>Mensagem de abertura<textarea name="intro" rows="3" ${isAdmin ? '' : 'disabled'}>${escapeHtml(data.notifications.intro)}</textarea></label></div><div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore" ${isAdmin ? '' : 'disabled'}><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency" ${isAdmin ? '' : 'disabled'}><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label>${isAdmin ? `<label class="accessibility-option"><span><strong>Ativar envio automático</strong><small>Resumo enviado pelo Gmail conectado; você pode desligar quando quiser.</small></span><input type="checkbox" name="enabled" ${data.notifications.enabled ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label>` : ''}<button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div><p class="settings-note">O agendamento verifica os documentos diariamente; na frequência semanal, o resumo sai às segundas-feiras.</p>${isAdmin ? '<button class="button button-primary" style="width:100%" type="submit">Salvar configurações</button>' : ''}</form></div></section></div>`;
 }
 
 function renderAccessibilityModal() {
@@ -2195,7 +2196,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'transfer-employee') transferEmployee(id, button);
   else if (action === 'toggle-doc-form') { showDocumentForm = !showDocumentForm; render(); }
   else if (action === 'save-expiry') saveExpiry(id);
-  else if (action === 'open-settings') { drawer = { type: 'settings' }; renderDrawer(); loadGmailStatus(); }
+  else if (action === 'open-settings') { drawer = { type: 'settings' }; renderDrawer(); loadGmailStatus(); loadNotificationsSettings(); }
   else if (action === 'open-accessibility') { drawer = { type: 'accessibility' }; renderDrawer(); }
   else if (action === 'reset-accessibility') {
     accessibilityPreferences = { textSize: 2, highContrast: false, reducedMotion: false, darkTheme: false };
@@ -2303,7 +2304,7 @@ document.addEventListener('submit', (event) => {
   if (form.dataset.form === 'company') createCompany(values);
   if (form.dataset.form === 'employee') createEmployee(values);
   if (form.dataset.form === 'document') createDocument(values);
-  if (form.dataset.form === 'notifications') saveNotifications(values);
+  if (form.dataset.form === 'notifications') saveNotifications(values, form);
   if (form.dataset.form === 'profile') updateProfile(values);
   if (form.dataset.form === 'drive-search' && values.query?.trim()) searchDriveFiles(values.query.trim());
 });
@@ -2599,13 +2600,37 @@ async function transferEmployee(id, trigger) {
   } catch (error) { reportApiError(error); }
 }
 
-function saveNotifications(values) {
-  data.notifications = {
+async function loadNotificationsSettings() {
+  const form = document.querySelector('[data-form="notifications"]');
+  if (!form || !isAdmin) return;
+  try {
+    const settings = await apiRequest('/notifications/settings');
+    data.notifications = { ...data.notifications, ...settings, recipients: (settings.recipients || []).join(', ') };
+    form.elements.recipients.value = data.notifications.recipients;
+    form.elements.subject.value = data.notifications.subject;
+    form.elements.intro.value = data.notifications.intro;
+    form.elements.daysBefore.value = String(data.notifications.daysBefore);
+    form.elements.frequency.value = data.notifications.frequency;
+    form.elements.enabled.checked = Boolean(data.notifications.enabled);
+    const button = form.querySelector('[type="submit"]');
+    if (button) button.textContent = data.notifications.enabled ? 'Salvar configurações' : 'Salvar configurações';
+  } catch (error) { showToast(`Não foi possível carregar as preferências de aviso: ${error.message}`); }
+}
+
+async function saveNotifications(values, form) {
+  if (!isAdmin) { showToast('Somente administradores podem salvar os avisos.'); return; }
+  const next = {
+    enabled: Boolean(form.elements.enabled?.checked),
     recipients: String(values.recipients || '').trim(), subject: String(values.subject || '').trim(), intro: String(values.intro || '').trim(),
     daysBefore: [30, 60, 90].includes(Number(values.daysBefore)) ? Number(values.daysBefore) : 60,
     frequency: values.frequency === 'daily' ? 'daily' : 'weekly',
   };
-  persist(); drawer = null; render(); showToast('Regras de aviso salvas neste navegador. O Gmail ainda não envia e-mails.');
+  try {
+    const saved = await apiRequest('/notifications/settings', { method: 'PUT', body: next });
+    data.notifications = { ...saved, recipients: saved.recipients.join(', ') };
+    persist(); drawer = null; render();
+    showToast(saved.enabled ? 'Avisos automáticos ativados.' : 'Configurações de aviso salvas; envio automático desligado.');
+  } catch (error) { reportApiError(error); }
 }
 
 async function updateProfile(values) {

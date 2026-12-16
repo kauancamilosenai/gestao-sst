@@ -1,11 +1,12 @@
 import express from 'express';
+import { randomBytes } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertDatabaseConfigured, pool, withTransaction } from './db.js';
 import { addYears, isISODate } from './dates.js';
 import { bootstrapAdmin, registerAuthRoutes } from './auth.js';
 import { initializeSchema } from './init-db.js';
-import { registerGoogleDriveRoutes } from './google-drive.js';
+import { findDriveDocumentsExpiring, registerGoogleDriveRoutes, sendGmailMessage } from './google-drive.js';
 
 export const app = express();
 if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
@@ -270,6 +271,107 @@ app.get('/api/dashboard', asyncRoute(async (_req, res) => {
     FROM documents WHERE is_training AND issue_date >= date_trunc('year',CURRENT_DATE) GROUP BY 1 ORDER BY 1`);
   res.json({ ...summary, training_counts_by_month: trainings });
 }));
+
+app.get('/api/notifications/settings', requireRole('admin'), asyncRoute(async (_req, res) => {
+  const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true');
+  res.set('Cache-Control', 'no-store');
+  res.json(settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly' });
+}));
+
+app.put('/api/notifications/settings', requireRole('admin'), asyncRoute(async (req, res) => {
+  const recipients = [...new Set((Array.isArray(req.body?.recipients) ? req.body.recipients : String(req.body?.recipients || '').split(/[;,\s]+/))
+    .map((value) => String(value).trim().toLowerCase()).filter(Boolean))];
+  if (recipients.length > 25 || recipients.some((email) => email.length > 254 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email))) {
+    throw bad('Informe até 25 e-mails válidos para receber o resumo.');
+  }
+  const subject = String(req.body?.subject || '').trim();
+  const intro = String(req.body?.intro || '').trim();
+  const daysBefore = Number(req.body?.daysBefore);
+  const frequency = req.body?.frequency === 'daily' ? 'daily' : 'weekly';
+  const enabled = req.body?.enabled === true;
+  if (!subject || subject.length > 180 || !intro || intro.length > 2000 || ![30, 60, 90].includes(daysBefore)) throw bad('Confira assunto, mensagem e antecedência do aviso.');
+  if (enabled && (!recipients.length || !process.env.CRON_SECRET)) throw bad('Para ativar os avisos, informe destinatários e configure CRON_SECRET no Vercel.');
+  if (enabled) {
+    const { rows: [gmail] } = await pool.query('SELECT id FROM google_gmail_connection WHERE id=true');
+    if (!gmail) throw bad('Conecte o Gmail remetente antes de ativar os avisos.');
+  }
+  const { rows: [saved] } = await pool.query(
+    `INSERT INTO email_notification_settings(id,enabled,recipients,subject,intro,days_before,frequency,updated_by_user_id,updated_at)
+     VALUES(true,$1,$2,$3,$4,$5,$6,$7,now()) ON CONFLICT(id) DO UPDATE SET enabled=EXCLUDED.enabled,
+     recipients=EXCLUDED.recipients,subject=EXCLUDED.subject,intro=EXCLUDED.intro,days_before=EXCLUDED.days_before,
+     frequency=EXCLUDED.frequency,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+     RETURNING enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,updated_at AS "updatedAt"`,
+    [enabled, recipients, subject, intro, daysBefore, frequency, req.user.id],
+  );
+  res.json(saved);
+}));
+
+const escapeEmailHtml = (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+const b64Lines = (value) => Buffer.from(value, 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n').trim();
+function makeEmailRaw(settings, recipients, documents) {
+  const boundary = `sst_${randomBytes(16).toString('hex')}`;
+  const subject = `=?UTF-8?B?${Buffer.from(settings.subject, 'utf8').toString('base64')}?=`;
+  const displayDate = (value) => { const [year, month, day] = String(value).slice(0, 10).split('-'); return `${day}/${month}/${year}`; };
+  const lines = documents.map((item) => `- ${item.employee} | ${item.company} | ${item.work || '—'} | ${item.document} | vence em ${displayDate(item.expiresOn)}`);
+  const plain = `${settings.intro}\n\nDocumentos com vencimento nos próximos ${settings.daysBefore} dias:\n\n${lines.join('\n')}\n\nResumo gerado pelo Gestão SST.`;
+  const htmlRows = documents.map((item) => `<tr><td>${escapeEmailHtml(item.employee)}</td><td>${escapeEmailHtml(item.company)}</td><td>${escapeEmailHtml(item.work || '—')}</td><td>${escapeEmailHtml(item.document)}</td><td>${escapeEmailHtml(displayDate(item.expiresOn))}</td></tr>`).join('');
+  const html = `<div style="font-family:Arial,sans-serif;color:#26352d"><p>${escapeEmailHtml(settings.intro).replaceAll('\n', '<br>')}</p><p>Documentos com vencimento nos próximos ${settings.daysBefore} dias:</p><table cellpadding="8" cellspacing="0" border="1" style="border-collapse:collapse;border-color:#dce6dd"><thead><tr><th>Colaborador</th><th>Empreiteira</th><th>Obra</th><th>Documento</th><th>Vencimento</th></tr></thead><tbody>${htmlRows}</tbody></table><p>Resumo gerado pelo Gestão SST.</p></div>`;
+  const [to, ...bcc] = recipients;
+  const headers = [`To: ${to}`, ...(bcc.length ? [`Bcc: ${bcc.join(', ')}`] : []), `Subject: ${subject}`, 'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${boundary}"`].join('\r\n');
+  const body = [`--${boundary}`, 'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', b64Lines(plain), `--${boundary}`, 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', b64Lines(html), `--${boundary}--`, ''].join('\r\n');
+  return Buffer.from(`${headers}\r\n\r\n${body}`, 'utf8').toString('base64url');
+}
+
+function saoPauloToday() {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  return `${parts.find((part) => part.type === 'year').value}-${parts.find((part) => part.type === 'month').value}-${parts.find((part) => part.type === 'day').value}`;
+}
+
+app.get('/api/notifications/cron', asyncRoute(async (req, res) => {
+  const cronSecret = process.env.CRON_SECRET;
+  if (!cronSecret || req.get('authorization') !== `Bearer ${cronSecret}`) return res.sendStatus(401);
+  const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency FROM email_notification_settings WHERE id=true');
+  if (!settings?.enabled) return res.json({ status: 'disabled' });
+  const today = saoPauloToday();
+  const todayDay = new Date(`${today}T12:00:00Z`).getUTCDay();
+  if (settings.frequency === 'weekly' && todayDay !== 1) return res.json({ status: 'waiting-for-weekly-run' });
+  const periodKey = settings.frequency === 'weekly' ? `weekly:${today}` : `daily:${today}`;
+  const { rows: [claim] } = await pool.query(
+    `INSERT INTO email_notification_runs(period_key,status) VALUES($1,'sending') ON CONFLICT(period_key) DO UPDATE
+     SET status='sending',error=NULL,started_at=now(),finished_at=NULL
+     WHERE email_notification_runs.status='failed' OR (email_notification_runs.status='sending' AND email_notification_runs.started_at<now()-interval '15 minutes')
+     RETURNING period_key`, [periodKey],
+  );
+  if (!claim) return res.json({ status: 'already-processed', period: periodKey });
+  try {
+    const upperBound = addDaysIso(today, Number(settings.daysBefore));
+    const { rows: internalDocs } = await pool.query(
+      `WITH latest AS (
+        SELECT DISTINCT ON (e.id,d.document_type) c.name AS company,e.full_name AS employee,d.document_type AS document,
+          d.expires_on::text AS "expiresOn"
+        FROM documents d JOIN employees e ON e.id=d.employee_id JOIN contractors c ON c.id=e.contractor_id
+        WHERE e.status='active' AND c.status='active' AND c.ignored=false
+        ORDER BY e.id,d.document_type,d.issue_date DESC,d.updated_at DESC
+       ) SELECT * FROM latest WHERE "expiresOn" BETWEEN $1::date AND $2::date`, [today, upperBound],
+    );
+    let driveDocs = [];
+    const { rows: [driveConnection] } = await pool.query('SELECT id FROM google_drive_connection WHERE id=true');
+    if (driveConnection) driveDocs = await findDriveDocumentsExpiring(today, upperBound);
+    const allDocs = [...internalDocs, ...driveDocs].sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
+    if (allDocs.length) await sendGmailMessage(makeEmailRaw(settings, settings.recipients, allDocs));
+    await pool.query("UPDATE email_notification_runs SET status='sent',document_count=$2,finished_at=now() WHERE period_key=$1", [periodKey, allDocs.length]);
+    res.json({ status: 'sent', documentCount: allDocs.length, recipientCount: settings.recipients.length, period: periodKey });
+  } catch (error) {
+    await pool.query("UPDATE email_notification_runs SET status='failed',error=$2,finished_at=now() WHERE period_key=$1", [periodKey, String(error.message || error).slice(0, 1000)]);
+    throw error;
+  }
+}));
+
+function addDaysIso(isoDate, days) {
+  const date = new Date(`${isoDate}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
 
 app.get('/api/audit', requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM audit_log WHERE ($1::text IS NULL OR entity_type=$1) AND ($2::uuid IS NULL OR entity_id=$2) ORDER BY created_at DESC LIMIT 200', [req.query.entityType || null, req.query.entityId || null]);

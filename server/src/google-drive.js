@@ -30,6 +30,21 @@ function gmailConfig() {
   return { clientId, clientSecret, redirectUri, key };
 }
 
+export async function sendGmailMessage(rawMessage) {
+  const { clientId, clientSecret, key } = gmailConfig();
+  const { rows: [connection] } = await pool.query('SELECT refresh_token FROM google_gmail_connection WHERE id=true');
+  if (!connection) throw Object.assign(new Error('Conecte a conta Gmail remetente antes de ativar os avisos.'), { status: 503, expose: true });
+  const tokenResponse = await googleRequest(TOKEN_URL, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: decryptToken(connection.refresh_token, key), grant_type: 'refresh_token' }),
+  });
+  const { access_token: accessToken } = await tokenResponse.json();
+  await googleRequest('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+    method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw: rawMessage }),
+  });
+}
+
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 
 function encryptToken(value, key) {
@@ -267,6 +282,89 @@ function addValidityMonths(isoDate, months) {
   const target = new Date(Date.UTC(year, month - 1 + months, 1));
   const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
   return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+}
+
+export async function findDriveDocumentsExpiring(today, upperBound) {
+  const accessToken = await getAccessToken();
+  const directory = await getContractorDirectory(accessToken);
+  const activeCompanyIds = new Set(directory.active.map((folder) => folder.id));
+  const { rows: assignments } = await pool.query(
+    `SELECT contractor_folder_id AS "companyFolderId",work_count AS "workCount",work_folders AS "workFolders"
+     FROM google_drive_contractor_folders WHERE ignored=false AND contractor_folder_id=ANY($1::text[])`,
+    [[...activeCompanyIds]],
+  );
+  const roots = assignments.flatMap((assignment) => (assignment.workFolders || [])
+    .filter((work) => Number(work.index) <= Number(assignment.workCount))
+    .flatMap((work) => [['active', work.activeFolderId], ['pj', work.pjFolderId]]
+      .filter(([, folderId]) => folderId)
+      .map(([employeeStatus, folderId]) => ({
+        companyFolderId: assignment.companyFolderId,
+        workName: work.folderName || `Obra ${work.index}`,
+        employeeRootFolderId: folderId,
+        employeeStatus,
+      }))));
+  const { rows: validityRows } = await pool.query('SELECT contractor_folder_id,rules FROM google_drive_contractor_validity_rules');
+  const rulesByCompany = new Map(validityRows.map((row) => [row.contractor_folder_id, row.rules]));
+  const companiesById = new Map(directory.active.map((folder) => [folder.id, folder.name]));
+  const results = [];
+  const failures = [];
+  for (let offset = 0; offset < roots.length; offset += 4) {
+    const batch = roots.slice(offset, offset + 4);
+    await Promise.all(batch.map(async (root) => {
+      try {
+        const workers = await listChildFolders(accessToken, root.employeeRootFolderId);
+        const rules = rulesByCompany.get(root.companyFolderId) || await loadValidityRules(root.companyFolderId);
+        for (let workerOffset = 0; workerOffset < workers.length; workerOffset += 4) {
+          await Promise.all(workers.slice(workerOffset, workerOffset + 4).map(async (worker) => {
+            const topEntries = await listAllDriveFiles(accessToken, `'${escapeDriveQuery(worker.id)}' in parents and trashed=false`, { scan: true });
+            const categories = new Map();
+            const queue = [];
+            for (const entry of topEntries) {
+              if (entry.mimeType === DRIVE_FOLDER_MIME) {
+                if (!/^\d/.test(String(entry.name || ''))) continue;
+                const prefix = String(entry.name).match(/^(\d+)/)?.[1];
+                const matchedRule = rules.find((rule) => rule.number !== 'N/A' && String(rule.number) === prefix);
+                if (matchedRule?.months === 0) continue;
+                categories.set(entry.id, { name: entry.name, months: Number(matchedRule?.months ?? rules.find((rule) => rule.name === 'Outras')?.months ?? 24), files: [] });
+                queue.push({ folderId: entry.id, categoryId: entry.id, depth: 0 });
+              } else {
+                const key = '__root__';
+                if (!categories.has(key)) categories.set(key, { name: 'Outras Documentações', months: Number(rules.find((rule) => rule.name === 'Outras')?.months ?? 24), files: [] });
+                categories.get(key).files.push(entry.name);
+              }
+            }
+            let visited = 0;
+            while (queue.length) {
+              const folderBatch = queue.splice(0, 6);
+              const entriesByFolder = await Promise.all(folderBatch.map(async (item) => ({ item, entries: await listAllDriveFiles(accessToken, `'${escapeDriveQuery(item.folderId)}' in parents and trashed=false`, { scan: true }) })));
+              for (const { item, entries } of entriesByFolder) {
+                visited += 1;
+                if (visited > 2000) throw new Error('A pasta do colaborador excede o limite de verificação.');
+                for (const entry of entries) {
+                  if (entry.mimeType === DRIVE_FOLDER_MIME) {
+                    if (item.depth < 19) queue.push({ folderId: entry.id, categoryId: item.categoryId, depth: item.depth + 1 });
+                  } else categories.get(item.categoryId)?.files.push(entry.name);
+                }
+              }
+            }
+            for (const category of categories.values()) {
+              const dated = category.files.map((name) => ({ name, details: driveFileDateDetails(name) })).filter((item) => item.details)
+                .sort((a, b) => b.details.issueDate.localeCompare(a.details.issueDate));
+              if (!dated.length) continue;
+              const latest = dated[0];
+              const expiresOn = addValidityMonths(latest.details.issueDate, category.months);
+              if (expiresOn >= today && expiresOn <= upperBound) results.push({
+                company: companiesById.get(root.companyFolderId) || 'Empreiteira', work: root.workName,
+                employee: worker.name, document: category.name, expiresOn,
+              });
+            }
+          }));
+        }
+      } catch (error) { failures.push(`${companiesById.get(root.companyFolderId) || root.companyFolderId} / ${root.workName}: ${error.message}`); }
+    }));
+  }
+  if (failures.length) throw Object.assign(new Error(`Falha ao verificar o Drive; nenhum resumo foi enviado. ${failures.slice(0, 5).join(' | ')}`), { status: 502, expose: true });
+  return results;
 }
 
 async function summarizeDriveDocumentFolder(accessToken, folderId, today, rules) {

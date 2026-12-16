@@ -3,7 +3,11 @@
   "regions": ["gru1"],
   "functions": {
     "api/**/*.js": {
-      "includeFiles": "server/db/schema.sql"
+      "includeFiles": "server/db/schema.sql",
+      "maxDuration": 60
     }
-  }
+  },
+  "crons": [
+    { "path": "/api/notifications/cron", "schedule": "0 12 * * *" }
+  ]
 }

@@ -120,6 +120,27 @@ CREATE TABLE IF NOT EXISTS google_gmail_connection (
   connected_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS email_notification_settings (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  enabled boolean NOT NULL DEFAULT false,
+  recipients text[] NOT NULL DEFAULT '{}',
+  subject text NOT NULL DEFAULT 'Documentos próximos do vencimento',
+  intro text NOT NULL DEFAULT 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.',
+  days_before integer NOT NULL DEFAULT 60 CHECK (days_before IN (30, 60, 90)),
+  frequency text NOT NULL DEFAULT 'weekly' CHECK (frequency IN ('daily', 'weekly')),
+  updated_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS email_notification_runs (
+  period_key text PRIMARY KEY,
+  status text NOT NULL CHECK (status IN ('sending', 'sent', 'failed')),
+  document_count integer NOT NULL DEFAULT 0,
+  error text,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+
 CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
   contractor_folder_id text PRIMARY KEY,
   ignored boolean NOT NULL DEFAULT false,

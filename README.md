@@ -99,9 +99,11 @@ Para configurar a conexão:
 
 O estado OAuth é de uso único e expira em dez minutos. O refresh token é armazenado criptografado com AES-256-GCM; tokens Google não são enviados ao navegador. A integração atual lista itens e abre os links fornecidos pelo Drive; os links continuam sujeitos às permissões da conta conectada. Não há cópia de arquivos do Drive para o banco do Gestão SST.
 
-### Conexão Gmail para avisos (fase inicial)
+### Avisos automáticos por Gmail
 
 A conexão Gmail é independente da conexão Drive e solicita somente `gmail.send`; não concede leitura da caixa de entrada. Habilite a Gmail API no Google Cloud e adicione `http://localhost:3000/api/gmail/callback` e `https://SEU-DOMINIO/api/gmail/callback` como URIs de redirecionamento autorizados no cliente OAuth. Configure `GOOGLE_GMAIL_REDIRECT_URI` localmente e no Vercel com a URL correspondente ao ambiente. Entre como administrador em Configurações → Gmail e notificações → Configurar avisos → Conectar Gmail.
 
-O OAuth `gmail.send` é um escopo sensível e pode exigir verificação do app para uso amplo; enquanto o app estiver em teste, somente usuários de teste cadastrados no consentimento OAuth poderão autorizar. A conexão não ativa envio automático. Destinatários, frequência, agendamento e deduplicação ainda precisam ser concluídos antes de habilitar disparos.
+O OAuth `gmail.send` é um escopo sensível e pode exigir verificação do app para uso amplo; enquanto o app estiver em teste, somente usuários de teste cadastrados no consentimento OAuth poderão autorizar. Configure `CRON_SECRET` nas variáveis do Vercel com um segredo aleatório forte e faça um novo deploy. O agendamento diário roda às 09:00 no horário de Brasília; na frequência semanal, envia às segundas-feiras. Em Configurações, informe destinatários, antecedência e frequência e marque **Ativar envio automático**. O padrão é desligado.
+
+Cada resumo usa documentos internos mais recentes e a leitura atual das pastas de funcionários ativos/PJ no Drive, respeitando as regras de validade por empreiteira. Empreiteiras ignoradas, colaboradores desligados e documentos da pasta de ficha de registro não entram nos avisos de vencimento. Os destinatários adicionais são incluídos em cópia oculta. O agendamento registra cada período para evitar envios repetidos se a execução for chamada novamente.
 
