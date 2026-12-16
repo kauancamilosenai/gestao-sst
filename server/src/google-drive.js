@@ -34,9 +34,14 @@ export async function sendGmailMessage(rawMessage) {
   const { clientId, clientSecret, key } = gmailConfig();
   const { rows: [connection] } = await pool.query('SELECT refresh_token FROM google_gmail_connection WHERE id=true');
   if (!connection) throw Object.assign(new Error('Conecte a conta Gmail remetente antes de ativar os avisos.'), { status: 503, expose: true });
+  let refreshToken;
+  try { refreshToken = decryptToken(connection.refresh_token, key); }
+  catch {
+    throw Object.assign(new Error('Não foi possível abrir o token da conta Gmail. Confira se GOOGLE_TOKEN_ENCRYPTION_KEY permanece igual à chave usada quando o Gmail foi conectado; se necessário, desconecte e conecte o Gmail novamente.'), { status: 503, expose: true });
+  }
   const tokenResponse = await googleRequest(TOKEN_URL, {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: decryptToken(connection.refresh_token, key), grant_type: 'refresh_token' }),
+    body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, grant_type: 'refresh_token' }),
   });
   const { access_token: accessToken } = await tokenResponse.json();
   await googleRequest('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {

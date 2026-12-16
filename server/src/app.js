@@ -351,23 +351,32 @@ app.post('/api/gmail/send', requireRole('admin'), asyncRoute(async (_req, res) =
   if (!settings.recipients?.length) throw bad('Cadastre ao menos um destinatário e salve as configurações antes de enviar.');
   const { rows: [gmail] } = await pool.query('SELECT id FROM google_gmail_connection WHERE id=true');
   if (!gmail) throw bad('Conecte o Gmail remetente antes de enviar o resumo.');
-  const today = saoPauloToday();
-  const upperBound = addDaysIso(today, Number(settings.daysBefore));
-  const { rows: internalDocs } = await pool.query(
-    `WITH latest AS (
-      SELECT DISTINCT ON (e.id,d.document_type) c.name AS company,e.full_name AS employee,d.document_type AS document,
-        d.expires_on::text AS "expiresOn"
-      FROM documents d JOIN employees e ON e.id=d.employee_id JOIN contractors c ON c.id=e.contractor_id
-      WHERE e.status='active' AND c.status='active' AND c.ignored=false
-      ORDER BY e.id,d.document_type,d.issue_date DESC,d.updated_at DESC
-     ) SELECT * FROM latest WHERE "expiresOn" BETWEEN $1::date AND $2::date`, [today, upperBound],
-  );
-  let driveDocs = [];
-  const { rows: [driveConnection] } = await pool.query('SELECT id FROM google_drive_connection WHERE id=true');
-  if (driveConnection) driveDocs = await findDriveDocumentsExpiring(today, upperBound);
-  const documents = [...internalDocs, ...driveDocs].sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
-  await sendGmailMessage(makeEmailRaw(settings, settings.recipients, documents));
-  res.json({ sent: true, documentCount: documents.length, recipientCount: settings.recipients.length });
+  let stage = 'consultar documentos do banco';
+  try {
+    const today = saoPauloToday();
+    const upperBound = addDaysIso(today, Number(settings.daysBefore));
+    const { rows: internalDocs } = await pool.query(
+      `WITH latest AS (
+        SELECT DISTINCT ON (e.id,d.document_type) c.name AS company,e.full_name AS employee,d.document_type AS document,
+          d.expires_on::text AS "expiresOn"
+        FROM documents d JOIN employees e ON e.id=d.employee_id JOIN contractors c ON c.id=e.contractor_id
+        WHERE e.status='active' AND c.status='active' AND c.ignored=false
+        ORDER BY e.id,d.document_type,d.issue_date DESC,d.updated_at DESC
+       ) SELECT * FROM latest WHERE "expiresOn" BETWEEN $1::date AND $2::date`, [today, upperBound],
+    );
+    let driveDocs = [];
+    stage = 'consultar documentos do Drive';
+    const { rows: [driveConnection] } = await pool.query('SELECT id FROM google_drive_connection WHERE id=true');
+    if (driveConnection) driveDocs = await findDriveDocumentsExpiring(today, upperBound);
+    const documents = [...internalDocs, ...driveDocs].sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
+    stage = 'enviar a mensagem pelo Gmail';
+    await sendGmailMessage(makeEmailRaw(settings, settings.recipients, documents));
+    res.json({ sent: true, documentCount: documents.length, recipientCount: settings.recipients.length });
+  } catch (error) {
+    console.error(`Envio manual do resumo: falha ao ${stage}.`, error);
+    if (error.expose) throw error;
+    throw Object.assign(new Error(`O envio manual falhou ao ${stage}. Consulte os Logs da função na Vercel para ver o detalhe.`), { status: 502, expose: true });
+  }
 }));
 
 function saoPauloToday() {
