@@ -1376,7 +1376,7 @@ function renderDriveEmployeePage() {
     if (!result.complete) return { label: 'Parcial', date: result.latestDate ? formatDate(result.latestDate) : '', detail: 'A análise não percorreu todas as subpastas', className: 'expiring' };
     if (result.rule === 'presence') return result.status === 'valid'
       ? { label: 'Válido', detail: `${result.files} arquivo(s) encontrado(s); data não exigida`, className: 'valid' }
-      : { label: 'Inválido', detail: 'Pasta vazia; é necessário ao menos um arquivo', className: 'expired' };
+      : { label: 'Sem arquivos', detail: 'Pasta vazia; é necessário ao menos um arquivo', className: 'expired' };
     if (result.status === 'valid') return { label: 'Válido', date: formatDate(result.latestDate), detail: `Válida até ${formatDate(result.expiresOn)}`, className: 'valid' };
     if (result.status === 'expired') return { label: 'Inválido', date: formatDate(result.latestDate), detail: `Venceu em ${formatDate(result.expiresOn)}`, className: 'expired' };
     if (result.status === 'review') return { label: 'Revisar', date: formatDate(result.latestDate), detail: `${result.noDateFiles} arquivo(s) sem data`, className: 'expiring' };
@@ -1482,7 +1482,7 @@ function renderDriveEmployeeDrawer(employee) {
     if (employee.loading || employee.validityLoading) return { label: 'Verificando…', detail: 'Analisando a documentação', className: 'inactive' };
     if (!result) return { label: 'Não verificado', detail: 'Não foi possível verificar esta pasta', className: 'expiring' };
     if (!result.complete) return { label: 'Parcial', detail: 'A análise não percorreu toda a pasta', className: 'expiring' };
-    if (result.rule === 'presence') return result.status === 'valid' ? { label: 'Válido', date: '', detail: `${result.files} arquivo(s) encontrado(s); data não exigida · somente consulta`, className: 'valid' } : { label: 'Inválido', date: '', detail: 'Pasta vazia · somente consulta', className: 'expired' };
+    if (result.rule === 'presence') return result.status === 'valid' ? { label: 'Válido', date: '', detail: `${result.files} arquivo(s) encontrado(s); data não exigida · somente consulta`, className: 'valid' } : { label: 'Sem arquivos', date: '', detail: 'Pasta vazia; é necessário ao menos um arquivo · somente consulta', className: 'expired' };
     if (result.status === 'valid') return { label: 'Válido', date: result.latestDate ? formatDate(result.latestDate) : '', detail: `Válida até ${formatDate(result.expiresOn)} · somente consulta`, className: 'valid' };
     if (result.status === 'expired') return { label: 'Inválido', date: result.latestDate ? formatDate(result.latestDate) : '', detail: `Venceu em ${formatDate(result.expiresOn)} · somente consulta`, className: 'expired' };
     if (result.status === 'review') return { label: 'Revisar', date: result.latestDate ? formatDate(result.latestDate) : '', detail: `${result.noDateFiles} arquivo(s) sem data · somente consulta`, className: 'expiring' };
