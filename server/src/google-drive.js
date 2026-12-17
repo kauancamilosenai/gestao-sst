@@ -833,12 +833,37 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
   app.get('/api/drive/works', asyncRoute(async (_req, res) => {
     const accessToken = await getAccessToken();
     const { worksRoot, folders, archiveRoot, archivedFolders } = await getWorksDirectory(accessToken);
+    const { rows: ignoredRows } = await pool.query('SELECT work_folder_id FROM google_drive_work_folders WHERE ignored=true');
     const withDriveLinks = (items) => items.map((folder) => ({
       ...folder,
       webViewLink: folder.webViewLink || `https://drive.google.com/drive/folders/${encodeURIComponent(folder.id)}`,
     }));
     res.set('Cache-Control', 'no-store');
-    res.json({ worksRoot, folders: withDriveLinks(folders), archiveRoot, archivedFolders: withDriveLinks(archivedFolders) });
+    res.json({ worksRoot, folders: withDriveLinks(folders), archiveRoot, archivedFolders: withDriveLinks(archivedFolders), ignoredFolderIds: ignoredRows.map((row) => row.work_folder_id) });
+  }));
+
+  app.put('/api/drive/work-folders', asyncRoute(async (req, res) => {
+    if (!['admin', 'manager'].includes(req.user?.role)) {
+      return res.status(403).json({ error: 'Somente administradores e gestores podem configurar obras.' });
+    }
+    const workFolderId = String(req.body?.workFolderId || '');
+    if (!workFolderId || workFolderId.length > 300 || /[\r\n]/.test(workFolderId)) {
+      throw Object.assign(new Error('Obra do Drive inválida.'), { status: 400, expose: true });
+    }
+    if (typeof req.body?.ignored !== 'boolean') {
+      throw Object.assign(new Error('Informe se a obra deve ser ignorada.'), { status: 400, expose: true });
+    }
+    const directory = await getWorksDirectory(await getAccessToken());
+    const knownWork = [...directory.folders, ...directory.archivedFolders].some((folder) => folder.id === workFolderId);
+    if (!knownWork) throw Object.assign(new Error('Obra inválida para configuração.'), { status: 403, expose: true });
+    const { rows: [work] } = await pool.query(
+      `INSERT INTO google_drive_work_folders(work_folder_id,ignored,updated_by_user_id,updated_at)
+       VALUES($1,$2,$3,now()) ON CONFLICT(work_folder_id) DO UPDATE SET
+       ignored=EXCLUDED.ignored,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+       RETURNING work_folder_id AS "workFolderId",ignored`,
+      [workFolderId, req.body.ignored, req.user.id],
+    );
+    res.json(work);
   }));
 
   app.get('/api/drive/contractor-folders', asyncRoute(async (req, res) => {

@@ -194,6 +194,12 @@ CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
   CHECK ((active_folder_id IS NULL) = (active_folder_name IS NULL)),
   CHECK ((inactive_folder_id IS NULL) = (inactive_folder_name IS NULL))
 );
+CREATE TABLE IF NOT EXISTS google_drive_work_folders (
+  work_folder_id text PRIMARY KEY,
+  ignored boolean NOT NULL DEFAULT false,
+  updated_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS google_drive_contractor_validity_rules (
   contractor_folder_id text PRIMARY KEY,
   rules jsonb NOT NULL CHECK (jsonb_typeof(rules) = 'array'),

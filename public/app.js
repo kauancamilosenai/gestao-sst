@@ -131,7 +131,7 @@ let driveWorksLoading = false;
 let driveWorksError = '';
 let driveWorksSearch = '';
 let driveWorksTab = 'active';
-let driveWorkView = { workRootId: '', workName: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '' };
+let driveWorkView = { workRootId: '', workName: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', ignored: false, archived: false };
 let driveConnected = false;
 let gmailConnected = false;
 let driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', companyFolderIdsKey: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityDate: '', validityErrors: [], generation: 0 };
@@ -664,10 +664,11 @@ function showToast(message) {
 
 function render() {
   if (page === 'drive-company-config' && !canManageRecords) page = 'drive-company-detail';
-  const activeSection = page === 'gmail-settings' ? 'settings' : page === 'company-detail' || page === 'drive-company-config' || (page === 'drive-company-detail' && driveCompanyView.returnPage !== 'employees') ? 'companies' : page === 'drive-work-detail' ? 'works' : page === 'employee-detail' || (page === 'drive-company-detail' && driveCompanyView.returnPage === 'employees') ? 'employees' : page;
+  if (page === 'drive-work-config' && !canManageRecords) page = 'drive-work-detail';
+  const activeSection = page === 'gmail-settings' ? 'settings' : page === 'company-detail' || page === 'drive-company-config' || (page === 'drive-company-detail' && driveCompanyView.returnPage !== 'employees') ? 'companies' : page === 'drive-work-detail' || page === 'drive-work-config' ? 'works' : page === 'employee-detail' || (page === 'drive-company-detail' && driveCompanyView.returnPage === 'employees') ? 'employees' : page;
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.page === activeSection));
   document.querySelector('#nav-company-count').textContent = remoteDataLoaded ? companiesForTable().filter((company) => !companyIgnored(company) && companyListStatus(company) === 'active').length : '…';
-  document.querySelector('#nav-work-count').textContent = driveWorksLoaded ? (driveWorksDirectory.folders || []).length : '…';
+  document.querySelector('#nav-work-count').textContent = driveWorksLoaded ? (driveWorksDirectory.folders || []).filter((work) => !(driveWorksDirectory.ignoredFolderIds || []).includes(work.id)).length : '…';
   document.querySelector('#nav-employee-count').textContent = remoteDataLoaded ? data.employees.filter((employee) => employee.status === 'active').length + driveEmployeeDirectory.employees.filter((employee) => employee.status === 'active' || employee.status === 'pj').length : '…';
   document.querySelector('.button-drive')?.toggleAttribute('hidden', !isAdmin);
   if (!remoteDataLoaded) {
@@ -678,16 +679,17 @@ function render() {
   const companyDetail = page === 'company-detail' ? companyById(record?.id) : null;
   const employeeDetail = page === 'employee-detail' ? employeeById(record?.id) : null;
   const sectionName = page === 'gmail-settings' ? 'Avisos de vencimento' : activeSection === 'home' ? 'Visão geral' : activeSection === 'companies' ? 'Empreiteiras' : activeSection === 'works' ? 'Obras' : activeSection === 'employees' ? 'Colaboradores' : activeSection === 'technical' ? 'Área Técnica' : 'Configurações';
-  document.querySelector('#breadcrumb-current').textContent = page === 'drive-work-detail' ? `Obras / ${driveWorkView.workName}${driveWorkView.folderId !== driveWorkView.workRootId ? ` / ${[...driveWorkView.folderTrail.map((item) => item.name), driveWorkView.folderName].filter(Boolean).join(' / ')}` : ''}` : companyDetail ? `Empreiteiras / ${companyDetail.name}`
+  document.querySelector('#breadcrumb-current').textContent = page === 'drive-work-detail' || page === 'drive-work-config' ? `Obras / ${driveWorkView.workName}${page === 'drive-work-config' ? ' / Configurar' : driveWorkView.folderId !== driveWorkView.workRootId ? ` / ${[...driveWorkView.folderTrail.map((item) => item.name), driveWorkView.folderName].filter(Boolean).join(' / ')}` : ''}` : companyDetail ? `Empreiteiras / ${companyDetail.name}`
     : page === 'drive-company-detail' ? `${driveCompanyView.returnPage === 'employees' ? 'Colaboradores' : 'Empreiteiras'} / ${driveCompanyView.companyName}${driveCompanyView.driveEmployee ? ` / ${driveCompanyView.driveEmployee.name}` : ''}`
       : page === 'drive-company-config' ? `Empreiteiras / ${driveCompanyView.companyName} / Configurar`
       : employeeDetail ? `Colaboradores / ${employeeDetail.fullName}` : sectionName;
-  document.querySelector('#page-title').textContent = page === 'drive-work-detail' ? driveWorkView.workName : page === 'drive-company-config' ? 'Configurar Empreiteira' : companyDetail?.name || (page === 'drive-company-detail' ? (driveCompanyView.driveEmployee?.name || driveCompanyView.companyName) : '') || employeeDetail?.fullName
+  document.querySelector('#page-title').textContent = page === 'drive-work-detail' ? driveWorkView.workName : page === 'drive-work-config' ? 'Configurar Obra' : page === 'drive-company-config' ? 'Configurar Empreiteira' : companyDetail?.name || (page === 'drive-company-detail' ? (driveCompanyView.driveEmployee?.name || driveCompanyView.companyName) : '') || employeeDetail?.fullName
     || (page === 'home' ? 'Bom dia, equipe' : sectionName);
   main.innerHTML = page === 'home' ? renderDashboard()
     : page === 'companies' ? renderCompanies()
     : page === 'works' ? renderWorks()
     : page === 'drive-work-detail' ? renderDriveWorkPage()
+    : page === 'drive-work-config' ? renderDriveWorkConfigPage()
     : page === 'employees' ? renderEmployees()
     : page === 'gmail-settings' ? renderGmailSettingsPage()
     : page === 'technical' ? renderTechnicalArea()
@@ -1194,6 +1196,10 @@ function renderIgnoreCompanySwitch(ignored, kind, id, folderId = '') {
   return `<label class="ignore-company-control"><span class="ignore-company-caption"><strong>Ignorar empreiteira</strong><small>${ignored ? 'Sim' : 'Não'}</small></span><input type="checkbox" data-ignore-company data-kind="${kind}" data-id="${escapeHtml(id)}" data-folder-id="${escapeHtml(folderId)}" data-previous="${Boolean(ignored)}" ${ignored ? 'checked' : ''}><span class="ignore-company-switch" aria-hidden="true"></span></label>`;
 }
 
+function renderIgnoreWorkSwitch(ignored) {
+  return `<label class="ignore-company-control"><span class="ignore-company-caption"><strong>Ignorar obra</strong><small>${ignored ? 'Sim' : 'Não'}</small></span><input type="checkbox" data-ignore-work data-previous="${Boolean(ignored)}" ${ignored ? 'checked' : ''}><span class="ignore-company-switch" aria-hidden="true"></span></label>`;
+}
+
 function renderCompanyPage(company) {
   if (!company) return '<div class="surface no-data"><strong>Empreiteira não encontrada</strong><button class="button button-light" data-action="back-to-record-list">← Voltar para empreiteiras</button></div>';
   const employees = data.employees.filter((employee) => employee.companyId === company.id && employee.status === companyTab)
@@ -1688,18 +1694,22 @@ function renderDriveCompanyDrawer(companyFolderId) {
 function renderWorks() {
   const folders = [...(driveWorksDirectory.folders || [])].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   const archivedFolders = [...(driveWorksDirectory.archivedFolders || [])].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-  const activeCount = driveWorksLoaded ? folders.length : 0;
-  const inactiveCount = driveWorksLoaded ? archivedFolders.length : 0;
-  const ignoredCount = 0;
-  const visibleFolders = driveWorksTab === 'active' ? folders : driveWorksTab === 'inactive' ? archivedFolders : [];
+  const ignoredIds = new Set(driveWorksDirectory.ignoredFolderIds || []);
+  const activeFolders = folders.filter((folder) => !ignoredIds.has(folder.id));
+  const inactiveFolders = archivedFolders.filter((folder) => !ignoredIds.has(folder.id));
+  const ignoredFolders = [...folders.map((folder) => ({ ...folder, archived: false })), ...archivedFolders.map((folder) => ({ ...folder, archived: true }))].filter((folder) => ignoredIds.has(folder.id));
+  const activeCount = driveWorksLoaded ? activeFolders.length : 0;
+  const inactiveCount = driveWorksLoaded ? inactiveFolders.length : 0;
+  const ignoredCount = driveWorksLoaded ? ignoredFolders.length : 0;
+  const visibleFolders = driveWorksTab === 'active' ? activeFolders : driveWorksTab === 'inactive' ? inactiveFolders : ignoredFolders;
   const filtered = visibleFolders.filter((folder) => folder.name.toLocaleLowerCase('pt-BR').includes(driveWorksSearch.toLocaleLowerCase('pt-BR')));
   const rows = driveWorksError
     ? `<tr><td colspan="3"><div class="no-data"><strong>Não foi possível carregar as obras do Drive</strong><small>${escapeHtml(driveWorksError)}</small><button class="button button-light" type="button" data-action="reload-drive-works">Tentar novamente</button></div></td></tr>`
     : (driveWorksLoading || !driveWorksLoaded)
       ? '<tr><td colspan="3"><div class="no-data"><strong>Carregando obras do Drive…</strong><small>Consultando as pastas compartilhadas.</small></div></td></tr>'
       : filtered.length
-        ? filtered.map((folder) => `<tr class="click-row" data-action="open-drive-work-folder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name)}" tabindex="0" role="link" aria-label="Abrir obra ${escapeHtml(folder.name)}"><td><span class="company-avatar">${initials(folder.name)}</span><strong>${escapeHtml(folder.name)}</strong><small class="record-author">Pasta sincronizada do Drive · somente consulta</small></td><td>Google Drive</td><td><div class="access-options"><button class="row-access-button quick" data-action="open-drive-work-folder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name)}">Ver pasta</button>${folder.webViewLink ? `<a class="row-access-button full" href="${escapeHtml(folder.webViewLink)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">Abrir no Drive</a>` : '<span class="settings-note">Link indisponível</span>'}</div></td></tr>`).join('')
-        : `<tr><td colspan="3"><div class="no-data"><strong>${driveWorksSearch ? 'Nenhuma obra encontrada' : driveWorksTab === 'ignored' ? 'Nenhuma obra ignorada' : driveWorksTab === 'inactive' ? 'Nenhuma obra desligada encontrada' : 'Nenhuma pasta de obra encontrada'}</strong><small>${driveWorksSearch ? 'Ajuste o termo da busca.' : driveWorksTab === 'ignored' ? 'A configuração para ignorar obras será adicionada futuramente.' : driveWorksTab === 'inactive' ? driveWorksDirectory.archiveRoot ? 'Não há pastas dentro de “ENCERRADA - ASSESSORIA”.' : 'A pasta “ENCERRADA - ASSESSORIA” não foi encontrada no Drive.' : 'Não há pastas dentro de “OBRAS - ASSESSORIA”.'}</small></div></td></tr>`;
+        ? filtered.map((folder) => `<tr class="click-row" data-action="open-drive-work-folder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name)}" data-archive="${Boolean(folder.archived ?? (driveWorksTab === 'inactive'))}" tabindex="0" role="link" aria-label="Abrir obra ${escapeHtml(folder.name)}"><td><span class="company-avatar">${initials(folder.name)}</span><strong>${escapeHtml(folder.name)}</strong><small class="record-author">Pasta sincronizada do Drive · somente consulta</small></td><td>Google Drive</td><td><div class="access-options"><button class="row-access-button quick" data-action="open-drive-work-folder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name)}" data-archive="${Boolean(folder.archived ?? (driveWorksTab === 'inactive'))}">Ver pasta</button>${folder.webViewLink ? `<a class="row-access-button full" href="${escapeHtml(folder.webViewLink)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">Abrir no Drive</a>` : '<span class="settings-note">Link indisponível</span>'}</div></td></tr>`).join('')
+        : `<tr><td colspan="3"><div class="no-data"><strong>${driveWorksSearch ? 'Nenhuma obra encontrada' : driveWorksTab === 'ignored' ? 'Nenhuma obra ignorada' : driveWorksTab === 'inactive' ? 'Nenhuma obra desligada encontrada' : 'Nenhuma pasta de obra encontrada'}</strong><small>${driveWorksSearch ? 'Ajuste o termo da busca.' : driveWorksTab === 'ignored' ? 'Nenhuma obra foi marcada como ignorada.' : driveWorksTab === 'inactive' ? driveWorksDirectory.archiveRoot ? 'Não há pastas dentro de “ENCERRADA - ASSESSORIA”.' : 'A pasta “ENCERRADA - ASSESSORIA” não foi encontrada no Drive.' : 'Não há pastas dentro de “OBRAS - ASSESSORIA”.'}</small></div></td></tr>`;
   return `<div class="page-lead"><p>Pastas de obras sincronizadas do Drive, somente para consulta.</p><button class="button button-light" type="button" data-action="reload-drive-works" ${driveWorksLoading ? 'disabled' : ''}>Atualizar lista</button></div><div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="works-search" value="${escapeHtml(driveWorksSearch)}" placeholder="Buscar obra…"></label><span class="results-count">${driveWorksLoaded ? `${filtered.length} obras` : '…'}</span></div><div class="section-tabs company-status-tabs" role="group" aria-label="Filtrar obras por situação"><button type="button" class="${driveWorksTab === 'active' ? 'active' : ''}" data-action="drive-works-status-filter" data-value="active" aria-pressed="${driveWorksTab === 'active'}">Ligadas (${activeCount})</button><button type="button" class="${driveWorksTab === 'inactive' ? 'active' : ''}" data-action="drive-works-status-filter" data-value="inactive" aria-pressed="${driveWorksTab === 'inactive'}">Desligadas (${inactiveCount})</button><button type="button" class="${driveWorksTab === 'ignored' ? 'active' : ''}" data-action="drive-works-status-filter" data-value="ignored" aria-pressed="${driveWorksTab === 'ignored'}">Ignoradas (${ignoredCount})</button></div><div class="surface table-wrap"><table><thead><tr><th>OBRA</th><th>ORIGEM</th><th>PASTA DRIVE</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
@@ -1715,7 +1725,11 @@ function renderDriveWorkPage() {
       ? `<div class="no-data"><strong>Não foi possível carregar esta obra</strong><small>${escapeHtml(driveWorkView.error)}</small><button class="button button-light" data-action="reload-drive-work-content">Tentar novamente</button></div>`
       : `<div class="record-people">${folders.map((folder) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▰</span><span class="record-person-copy"><strong>${escapeHtml(folder.name || 'Pasta sem nome')}</strong><small>Pasta do Drive · somente consulta${folder.modifiedTime ? ` · Atualizada ${escapeHtml(new Date(folder.modifiedTime).toLocaleDateString('pt-BR'))}` : ''}</small></span></div><div class="access-options"><button class="row-access-button full" data-action="open-drive-work-subfolder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name || 'Pasta')}">Ver pasta</button>${driveFolderLink(folder.id, 'Abrir no Drive', 'row-access-button full')}</div></article>`).join('')}${files.map((file) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▤</span><span class="record-person-copy"><strong>${escapeHtml(file.name || 'Arquivo sem nome')}</strong><small>${escapeHtml(file.mimeType || 'Arquivo')}${file.modifiedTime ? ` · Atualizado ${escapeHtml(new Date(file.modifiedTime).toLocaleDateString('pt-BR'))}` : ''}</small></span></div><div class="access-options">${file.webViewLink ? `<a class="row-access-button full" href="${escapeHtml(file.webViewLink)}" target="_blank" rel="noopener noreferrer">Abrir arquivo no Drive</a>` : '<span class="settings-note">Sem link disponível</span>'}</div></article>`).join('')}${!folders.length && !files.length ? '<div class="no-data"><strong>Nenhuma pasta ou arquivo nesta obra</strong></div>' : ''}</div>`;
   const path = [...driveWorkView.folderTrail.slice(1).map((item) => item.name), ...(driveWorkView.folderId === driveWorkView.workRootId ? [] : [driveWorkView.folderName])].filter(Boolean).join(' / ');
-  return `<div class="record-page"><div class="record-toolbar"><button class="button button-light" data-action="close-drive-work-page">← Voltar para obras</button>${driveWorkView.folderId !== driveWorkView.workRootId ? '<button class="button button-light" data-action="back-drive-work-subfolder">← Voltar uma pasta</button>' : ''}${driveFolderLink(driveWorkView.folderId, '↗ Abrir esta pasta no Drive', 'button button-light')}<span class="pill active">Drive · somente leitura</span></div><section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveWorkView.workName)}</span><div class="record-identity"><span class="eyebrow">OBRA DO DRIVE</span><h2>${escapeHtml(driveWorkView.workName)}</h2><p>${escapeHtml(path || driveWorkView.workName)} · pasta compartilhada</p><small class="record-author">Conteúdo exibido para consulta. O Drive não será alterado.</small><span class="pill ${driveWorksTab === 'inactive' ? 'inactive' : 'active'}">${driveWorksTab === 'inactive' ? 'Desligada' : 'Ligada'}</span></div></section><div class="record-stat-grid"><article class="surface record-stat"><span>PASTAS NESTA ETAPA</span><strong>${folders.length}</strong></article><article class="surface record-stat"><span>ARQUIVOS NESTA PASTA</span><strong>${files.length}</strong></article><article class="surface record-stat"><span>ORIGEM</span><strong>Google Drive</strong></article></div><section class="surface record-section"><div class="section-heading"><div><h2>Conteúdo da obra</h2><p>Abra as pastas para continuar navegando ou visualize os arquivos disponíveis.</p></div></div>${content}</section></div>`;
+  return `<div class="record-page"><div class="record-toolbar"><button class="button button-light" data-action="close-drive-work-page">← Voltar para obras</button>${driveWorkView.folderId !== driveWorkView.workRootId ? '<button class="button button-light" data-action="back-drive-work-subfolder">← Voltar uma pasta</button>' : ''}${driveFolderLink(driveWorkView.folderId, '↗ Abrir esta pasta no Drive', 'button button-light')}<span class="pill active">Drive · somente leitura</span></div><section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveWorkView.workName)}</span><div class="record-identity"><span class="eyebrow">OBRA DO DRIVE</span><h2>${escapeHtml(driveWorkView.workName)}</h2><p>${escapeHtml(path || driveWorkView.workName)} · pasta compartilhada</p><small class="record-author">Conteúdo exibido para consulta. O Drive não será alterado.</small><span class="pill ${driveWorkView.ignored ? 'inactive' : driveWorkView.archived ? 'inactive' : 'active'}">${driveWorkView.ignored ? 'Ignorada' : driveWorkView.archived ? 'Desligada' : 'Ligada'}</span></div>${canManageRecords && driveWorkView.folderId === driveWorkView.workRootId ? '<button class="button button-primary drive-config-button" data-action="configure-drive-work">Configurar obra</button>' : ''}</section><div class="record-stat-grid"><article class="surface record-stat"><span>PASTAS NESTA ETAPA</span><strong>${folders.length}</strong></article><article class="surface record-stat"><span>ARQUIVOS NESTA PASTA</span><strong>${files.length}</strong></article><article class="surface record-stat"><span>ORIGEM</span><strong>Google Drive</strong></article></div><section class="surface record-section"><div class="section-heading"><div><h2>Conteúdo da obra</h2><p>Abra as pastas para continuar navegando ou visualize os arquivos disponíveis.</p></div></div>${content}</section></div>`;
+}
+
+function renderDriveWorkConfigPage() {
+  return `<div class="record-page"><div class="record-toolbar"><button class="button button-light" type="button" data-action="close-drive-work-config">← Voltar para obra</button>${driveFolderLink(driveWorkView.workRootId, '↗ Abrir esta pasta no Drive', 'button button-light')}<span class="pill active">Configuração · administrador e gestor</span></div><section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveWorkView.workName)}</span><div class="record-identity"><span class="eyebrow">CONFIGURAR OBRA</span><h2>${escapeHtml(driveWorkView.workName)}</h2><p>Configure as opções desta obra. As alterações ficam disponíveis para toda a equipe.</p><small class="record-author">O Drive será consultado, sem alterar arquivos.</small></div></section><section class="surface record-section ignore-company-section"><div><h2>Ignorar obra</h2><p>Quando ativada, a obra fica na aba “Ignoradas” e deixa de aparecer entre as obras ligadas ou desligadas.</p></div>${renderIgnoreWorkSwitch(driveWorkView.ignored)}</section></div>`;
 }
 
 async function loadDriveWorkContents(folderId = driveWorkView.folderId) {
@@ -2354,9 +2368,18 @@ document.addEventListener('click', (event) => {
     page = 'drive-work-detail';
     drawer = null;
     drawerReturn = null;
-    driveWorkView = { workRootId: id, workName: value || 'Obra', folderId: id, folderName: value || 'Obra', folderTrail: [], entries: [], loading: false, error: '' };
+    const ignored = (driveWorksDirectory.ignoredFolderIds || []).includes(id);
+    driveWorkView = { workRootId: id, workName: value || 'Obra', folderId: id, folderName: value || 'Obra', folderTrail: [], entries: [], loading: false, error: '', ignored, archived: button.dataset.archive === 'true' };
     render();
     void loadDriveWorkContents(id);
+  }
+  else if (action === 'configure-drive-work' && canManageRecords) {
+    page = 'drive-work-config';
+    render();
+  }
+  else if (action === 'close-drive-work-config' && canManageRecords) {
+    page = 'drive-work-detail';
+    render();
   }
   else if (action === 'open-drive-work-subfolder') {
     driveWorkView.folderTrail.push({ id: driveWorkView.folderId, name: driveWorkView.folderName });
@@ -2374,7 +2397,7 @@ document.addEventListener('click', (event) => {
   }
   else if (action === 'close-drive-work-page') {
     page = 'works';
-    driveWorkView = { workRootId: '', workName: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '' };
+    driveWorkView = { workRootId: '', workName: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', ignored: false, archived: false };
     render();
   }
   else if (action === 'reload-drive-work-content') {
@@ -2521,6 +2544,11 @@ document.addEventListener('change', (event) => {
   if (target.matches('[data-ignore-company]')) {
     target.disabled = true;
     saveCompanyIgnore(target, target.checked).finally(() => { target.disabled = false; });
+    return;
+  }
+  if (target.matches('[data-ignore-work]')) {
+    target.disabled = true;
+    saveWorkIgnore(target, target.checked).finally(() => { target.disabled = false; });
     return;
   }
   if (target.matches('[data-system-preference="dateFormat"]')) {
@@ -2876,6 +2904,26 @@ async function saveCompanyIgnore(input, ignored) {
       render();
     }
     showToast(ignored ? 'Empreiteira marcada como ignorada.' : 'Empreiteira voltou para sua situação normal.');
+  } catch (error) {
+    input.checked = previous;
+    reportApiError(error);
+  }
+}
+
+async function saveWorkIgnore(input, ignored) {
+  if (!canManageRecords) return;
+  const previous = input.dataset.previous === 'true';
+  try {
+    const result = await apiRequest('/drive/work-folders', {
+      method: 'PUT', body: { workFolderId: driveWorkView.workRootId, ignored },
+    });
+    driveWorkView.ignored = Boolean(result.ignored);
+    const ignoredIds = new Set(driveWorksDirectory.ignoredFolderIds || []);
+    if (result.ignored) ignoredIds.add(driveWorkView.workRootId);
+    else ignoredIds.delete(driveWorkView.workRootId);
+    driveWorksDirectory.ignoredFolderIds = [...ignoredIds];
+    render();
+    showToast(result.ignored ? 'Obra marcada como ignorada.' : 'Obra voltou para sua situação normal.');
   } catch (error) {
     input.checked = previous;
     reportApiError(error);
