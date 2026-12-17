@@ -74,9 +74,7 @@
 .button:active,.icon-button:active,.nav-link:active { transform: scale(.97); }
 .nav-link:hover .nav-symbol { transform: scale(1.12) rotate(-4deg); }
 .nav-symbol { transition: transform .2s cubic-bezier(.2,.75,.25,1); }
-.nav-link-placeholder .nav-symbol { display: grid; flex: 0 0 20px; height: 20px; place-items: center; line-height: 0; }
-.nav-link-placeholder .nav-symbol svg { display: block; width: 18px; height: 18px; }
-.nav-link-placeholder:hover .nav-symbol { transform: none; }
+.nav-symbol { display: grid; flex: 0 0 20px; height: 20px; place-items: center; line-height: 1; }
 .metric:hover { transform: translateY(-4px); box-shadow: 0 12px 25px rgba(35,67,44,.08); }
 .attention-item:hover { transform: translateX(3px); }
 .attention-item:hover .file-icon,.doc-card:hover .file-icon { transform: rotate(-5deg) scale(1.07); }
