@@ -487,7 +487,7 @@ async function assertDriveDescendant(accessToken, folderId, contractorFolderId) 
     if (!current.parents?.length) break;
     current = await getDriveFile(accessToken, current.parents[0]);
   }
-  throw Object.assign(new Error('A pasta escolhida não pertence a esta empreiteira.'), { status: 400, expose: true });
+  throw Object.assign(new Error('A pasta escolhida não pertence ao diretório autorizado.'), { status: 400, expose: true });
 }
 
 async function assertFolderReadableForUser(user, accessToken, folderId, allowedRootId) {
@@ -715,8 +715,13 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     } else if (req.user?.role !== 'admin') {
       if (sharedWithMe || folderId === 'root') {
         throw Object.assign(new Error('A navegação geral do Drive está disponível somente para administradores.'), { status: 403, expose: true });
-      }
-      await assertFolderReadableForUser(req.user, accessToken, folderId, String(req.query.allowedRootId || ''));
+      } else if (req.query.workRootId) {
+        const workRootId = String(req.query.workRootId);
+        const directory = await getWorksDirectory(accessToken);
+        const knownWork = [...directory.folders, ...directory.archivedFolders].some((folder) => folder.id === workRootId);
+        if (!knownWork) throw Object.assign(new Error('Obra inválida para consulta.'), { status: 403, expose: true });
+        await assertDriveDescendant(accessToken, folderId, workRootId);
+      } else await assertFolderReadableForUser(req.user, accessToken, folderId, String(req.query.allowedRootId || ''));
     }
     const q = sharedWithMe
       ? 'sharedWithMe = true and trashed = false'
