@@ -131,7 +131,7 @@ let driveWorksLoading = false;
 let driveWorksError = '';
 let driveWorksSearch = '';
 let driveWorksTab = 'active';
-let driveWorkView = { workRootId: '', workName: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', ignored: false, archived: false };
+let driveWorkView = { workRootId: '', workName: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', ignored: false, archived: false, workCount: 1 };
 let driveConnected = false;
 let gmailConnected = false;
 let driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', companyFolderIdsKey: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityDate: '', validityErrors: [], generation: 0 };
@@ -1729,7 +1729,7 @@ function renderDriveWorkPage() {
 }
 
 function renderDriveWorkConfigPage() {
-  return `<div class="record-page"><div class="record-toolbar"><button class="button button-light" type="button" data-action="close-drive-work-config">← Voltar para obra</button>${driveFolderLink(driveWorkView.workRootId, '↗ Abrir esta pasta no Drive', 'button button-light')}<span class="pill active">Configuração · administrador e gestor</span></div><section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveWorkView.workName)}</span><div class="record-identity"><span class="eyebrow">CONFIGURAR OBRA</span><h2>${escapeHtml(driveWorkView.workName)}</h2><p>Configure as opções desta obra. As alterações ficam disponíveis para toda a equipe.</p><small class="record-author">O Drive será consultado, sem alterar arquivos.</small></div></section><section class="surface record-section ignore-company-section"><div><h2>Ignorar obra</h2><p>Quando ativada, a obra fica na aba “Ignoradas” e deixa de aparecer entre as obras ligadas ou desligadas.</p></div>${renderIgnoreWorkSwitch(driveWorkView.ignored)}</section></div>`;
+  return `<div class="record-page"><div class="record-toolbar"><button class="button button-light" type="button" data-action="close-drive-work-config">← Voltar para obra</button>${driveFolderLink(driveWorkView.workRootId, '↗ Abrir esta pasta no Drive', 'button button-light')}<span class="pill active">Configuração · administrador e gestor</span></div><section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveWorkView.workName)}</span><div class="record-identity"><span class="eyebrow">CONFIGURAR OBRA</span><h2>${escapeHtml(driveWorkView.workName)}</h2><p>Configure as opções desta obra. As alterações ficam disponíveis para toda a equipe.</p><small class="record-author">O Drive será consultado, sem alterar arquivos.</small></div></section><section class="surface record-section drive-folder-assignment"><div class="section-heading"><div><h2>Quantidade de obras</h2><p>Defina quantas obras estão configuradas nesta pasta.</p></div><span class="pill active">De 1 a 4 obras</span></div><div class="section-tabs drive-work-count" role="group" aria-label="Quantidade de obras nesta pasta">${[1, 2, 3, 4].map((count) => `<button type="button" class="${Number(driveWorkView.workCount) === count ? 'active' : ''}" data-action="set-drive-record-work-count" data-value="${count}" aria-pressed="${Number(driveWorkView.workCount) === count}">${count} ${count === 1 ? 'obra' : 'obras'}</button>`).join('')}</div></section><section class="surface record-section ignore-company-section"><div><h2>Ignorar obra</h2><p>Quando ativada, a obra fica na aba “Ignoradas” e deixa de aparecer entre as obras ligadas ou desligadas.</p></div>${renderIgnoreWorkSwitch(driveWorkView.ignored)}</section></div>`;
 }
 
 async function loadDriveWorkContents(folderId = driveWorkView.folderId) {
@@ -2368,14 +2368,18 @@ document.addEventListener('click', (event) => {
     page = 'drive-work-detail';
     drawer = null;
     drawerReturn = null;
+    const workConfig = [...(driveWorksDirectory.folders || []), ...(driveWorksDirectory.archivedFolders || [])].find((work) => work.id === id);
     const ignored = (driveWorksDirectory.ignoredFolderIds || []).includes(id);
-    driveWorkView = { workRootId: id, workName: value || 'Obra', folderId: id, folderName: value || 'Obra', folderTrail: [], entries: [], loading: false, error: '', ignored, archived: button.dataset.archive === 'true' };
+    driveWorkView = { workRootId: id, workName: value || 'Obra', folderId: id, folderName: value || 'Obra', folderTrail: [], entries: [], loading: false, error: '', ignored, archived: button.dataset.archive === 'true', workCount: Number(workConfig?.workCount) || 1 };
     render();
     void loadDriveWorkContents(id);
   }
   else if (action === 'configure-drive-work' && canManageRecords) {
     page = 'drive-work-config';
     render();
+  }
+  else if (action === 'set-drive-record-work-count' && canManageRecords) {
+    void saveDriveRecordWorkCount(Number(value));
   }
   else if (action === 'close-drive-work-config' && canManageRecords) {
     page = 'drive-work-detail';
@@ -2397,7 +2401,7 @@ document.addEventListener('click', (event) => {
   }
   else if (action === 'close-drive-work-page') {
     page = 'works';
-    driveWorkView = { workRootId: '', workName: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', ignored: false, archived: false };
+    driveWorkView = { workRootId: '', workName: '', folderId: '', folderName: '', folderTrail: [], entries: [], loading: false, error: '', ignored: false, archived: false, workCount: 1 };
     render();
   }
   else if (action === 'reload-drive-work-content') {
@@ -2926,6 +2930,25 @@ async function saveWorkIgnore(input, ignored) {
     showToast(result.ignored ? 'Obra marcada como ignorada.' : 'Obra voltou para sua situação normal.');
   } catch (error) {
     input.checked = previous;
+    reportApiError(error);
+  }
+}
+
+async function saveDriveRecordWorkCount(workCount) {
+  if (!canManageRecords || !Number.isInteger(workCount) || workCount < 1 || workCount > 4) return;
+  try {
+    const result = await apiRequest('/drive/work-folders', {
+      method: 'PUT', body: { workFolderId: driveWorkView.workRootId, type: 'work-count', workCount },
+    });
+    driveWorkView.workCount = Number(result.workCount) || workCount;
+    for (const key of ['folders', 'archivedFolders']) {
+      driveWorksDirectory[key] = (driveWorksDirectory[key] || []).map((work) => work.id === driveWorkView.workRootId
+        ? { ...work, workCount: driveWorkView.workCount }
+        : work);
+    }
+    render();
+    showToast(`Quantidade de obras definida: ${driveWorkView.workCount}.`);
+  } catch (error) {
     reportApiError(error);
   }
 }

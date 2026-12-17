@@ -833,13 +833,16 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
   app.get('/api/drive/works', asyncRoute(async (_req, res) => {
     const accessToken = await getAccessToken();
     const { worksRoot, folders, archiveRoot, archivedFolders } = await getWorksDirectory(accessToken);
-    const { rows: ignoredRows } = await pool.query('SELECT work_folder_id FROM google_drive_work_folders WHERE ignored=true');
+    const { rows: workConfigs } = await pool.query('SELECT work_folder_id,ignored,work_count FROM google_drive_work_folders');
+    const configByWork = new Map(workConfigs.map((row) => [row.work_folder_id, row]));
     const withDriveLinks = (items) => items.map((folder) => ({
       ...folder,
+      ignored: Boolean(configByWork.get(folder.id)?.ignored),
+      workCount: Number(configByWork.get(folder.id)?.work_count) || 1,
       webViewLink: folder.webViewLink || `https://drive.google.com/drive/folders/${encodeURIComponent(folder.id)}`,
     }));
     res.set('Cache-Control', 'no-store');
-    res.json({ worksRoot, folders: withDriveLinks(folders), archiveRoot, archivedFolders: withDriveLinks(archivedFolders), ignoredFolderIds: ignoredRows.map((row) => row.work_folder_id) });
+    res.json({ worksRoot, folders: withDriveLinks(folders), archiveRoot, archivedFolders: withDriveLinks(archivedFolders), ignoredFolderIds: workConfigs.filter((row) => row.ignored).map((row) => row.work_folder_id) });
   }));
 
   app.put('/api/drive/work-folders', asyncRoute(async (req, res) => {
@@ -850,19 +853,31 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     if (!workFolderId || workFolderId.length > 300 || /[\r\n]/.test(workFolderId)) {
       throw Object.assign(new Error('Obra do Drive inválida.'), { status: 400, expose: true });
     }
-    if (typeof req.body?.ignored !== 'boolean') {
-      throw Object.assign(new Error('Informe se a obra deve ser ignorada.'), { status: 400, expose: true });
+    const type = req.body?.type || 'ignore';
+    if (type === 'ignore' && typeof req.body?.ignored !== 'boolean') throw Object.assign(new Error('Informe se a obra deve ser ignorada.'), { status: 400, expose: true });
+    const workCount = Number(req.body?.workCount);
+    if (type === 'work-count' && (!Number.isInteger(workCount) || workCount < 1 || workCount > 4)) {
+      throw Object.assign(new Error('A quantidade de obras deve ser de 1 a 4.'), { status: 400, expose: true });
     }
+    if (!['ignore', 'work-count'].includes(type)) throw Object.assign(new Error('Configuração de obra inválida.'), { status: 400, expose: true });
     const directory = await getWorksDirectory(await getAccessToken());
     const knownWork = [...directory.folders, ...directory.archivedFolders].some((folder) => folder.id === workFolderId);
     if (!knownWork) throw Object.assign(new Error('Obra inválida para configuração.'), { status: 403, expose: true });
-    const { rows: [work] } = await pool.query(
-      `INSERT INTO google_drive_work_folders(work_folder_id,ignored,updated_by_user_id,updated_at)
-       VALUES($1,$2,$3,now()) ON CONFLICT(work_folder_id) DO UPDATE SET
-       ignored=EXCLUDED.ignored,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
-       RETURNING work_folder_id AS "workFolderId",ignored`,
-      [workFolderId, req.body.ignored, req.user.id],
-    );
+    const { rows: [work] } = type === 'ignore'
+      ? await pool.query(
+        `INSERT INTO google_drive_work_folders(work_folder_id,ignored,updated_by_user_id,updated_at)
+         VALUES($1,$2,$3,now()) ON CONFLICT(work_folder_id) DO UPDATE SET
+         ignored=EXCLUDED.ignored,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+         RETURNING work_folder_id AS "workFolderId",ignored,work_count AS "workCount"`,
+        [workFolderId, req.body.ignored, req.user.id],
+      )
+      : await pool.query(
+        `INSERT INTO google_drive_work_folders(work_folder_id,work_count,updated_by_user_id,updated_at)
+         VALUES($1,$2,$3,now()) ON CONFLICT(work_folder_id) DO UPDATE SET
+         work_count=EXCLUDED.work_count,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+         RETURNING work_folder_id AS "workFolderId",ignored,work_count AS "workCount"`,
+        [workFolderId, workCount, req.user.id],
+      );
     res.json(work);
   }));
 

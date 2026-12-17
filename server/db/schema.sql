@@ -197,9 +197,11 @@ CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
 CREATE TABLE IF NOT EXISTS google_drive_work_folders (
   work_folder_id text PRIMARY KEY,
   ignored boolean NOT NULL DEFAULT false,
+  work_count integer NOT NULL DEFAULT 1 CHECK (work_count BETWEEN 1 AND 4),
   updated_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE google_drive_work_folders ADD COLUMN IF NOT EXISTS work_count integer NOT NULL DEFAULT 1 CHECK (work_count BETWEEN 1 AND 4);
 CREATE TABLE IF NOT EXISTS google_drive_contractor_validity_rules (
   contractor_folder_id text PRIMARY KEY,
   rules jsonb NOT NULL CHECK (jsonb_typeof(rules) = 'array'),
