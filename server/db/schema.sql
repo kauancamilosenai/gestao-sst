@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS inspection_reports (
   contractor_id uuid REFERENCES contractors(id) ON DELETE SET NULL,
   work_name text NOT NULL,
   inspected_on date NOT NULL,
+  start_time time NOT NULL DEFAULT '08:00',
   description text NOT NULL,
   observations text NOT NULL DEFAULT '',
   responsible_name text NOT NULL,
@@ -84,6 +85,7 @@ CREATE TABLE IF NOT EXISTS inspection_reports (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS start_time time NOT NULL DEFAULT '08:00';
 CREATE INDEX IF NOT EXISTS inspection_reports_date_idx ON inspection_reports(inspected_on DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS inspection_reports_contractor_idx ON inspection_reports(contractor_id, inspected_on DESC);
 

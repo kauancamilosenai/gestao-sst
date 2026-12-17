@@ -151,10 +151,10 @@ app.post('/api/employees', requireRole('admin', 'manager'), asyncRoute(async (re
 
 app.get('/api/inspection-reports', asyncRoute(async (_req, res) => {
   const { rows } = await pool.query(`SELECT r.id,r.title,r.contractor_id AS "contractorId",c.name AS "contractorName",
-    r.work_name AS "workName",r.inspected_on AS "inspectedOn",r.description,r.observations,
+    r.work_name AS "workName",r.inspected_on AS "inspectedOn",to_char(r.start_time,'HH24:MI') AS "startTime",r.description,r.observations,
     r.responsible_name AS "responsibleName",r.created_at AS "createdAt"
     FROM inspection_reports r LEFT JOIN contractors c ON c.id=r.contractor_id
-    ORDER BY r.inspected_on DESC,r.created_at DESC LIMIT 500`);
+    ORDER BY r.inspected_on DESC,r.start_time DESC,r.created_at DESC LIMIT 500`);
   res.set('Cache-Control', 'no-store');
   res.json(rows);
 }));
@@ -163,6 +163,7 @@ app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
   const title = String(req.body?.title || '').trim();
   const workName = String(req.body?.workName || '').trim();
   const inspectedOn = String(req.body?.inspectedOn || '');
+  const startTime = String(req.body?.startTime || '');
   const description = String(req.body?.description || '').trim();
   const observations = String(req.body?.observations || '').trim();
   const contractorId = req.body?.contractorId ? String(req.body.contractorId) : null;
@@ -172,6 +173,7 @@ app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
   if (!isISODate(inspectedOn) || Number.isNaN(parsedInspectionDate.getTime()) || parsedInspectionDate.toISOString().slice(0, 10) !== inspectedOn) {
     throw bad('Informe uma data de inspeção válida.');
   }
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(startTime)) throw bad('Informe um horário de início válido.');
   if (!description || description.length > 10000) throw bad('Descreva a inspeção (até 10.000 caracteres).');
   if (observations.length > 10000) throw bad('As observações devem ter até 10.000 caracteres.');
   const row = await withTransaction(async (client) => {
@@ -180,12 +182,12 @@ app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
       if (!contractor) throw bad('A empreiteira selecionada não foi encontrada nos cadastros do sistema.');
     }
     const { rows: [report] } = await client.query(`INSERT INTO inspection_reports
-      (title,contractor_id,work_name,inspected_on,description,observations,responsible_name,created_by_user_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+      (title,contractor_id,work_name,inspected_on,start_time,description,observations,responsible_name,created_by_user_id)
+      VALUES($1,$2,$3,$4,$5::time,$6,$7,$8,$9)
       RETURNING id,title,contractor_id AS "contractorId",work_name AS "workName",inspected_on AS "inspectedOn",
-        description,observations,responsible_name AS "responsibleName",created_at AS "createdAt"`,
-    [title, contractorId, workName, inspectedOn, description, observations, req.user.full_name, req.user.id]);
-    await audit(client, req.user, 'inspection_report', report.id, 'created', { title, workName, inspectedOn });
+        to_char(start_time,'HH24:MI') AS "startTime",description,observations,responsible_name AS "responsibleName",created_at AS "createdAt"`,
+    [title, contractorId, workName, inspectedOn, startTime, description, observations, req.user.full_name, req.user.id]);
+    await audit(client, req.user, 'inspection_report', report.id, 'created', { title, workName, inspectedOn, startTime });
     return report;
   });
   res.status(201).json(row);
