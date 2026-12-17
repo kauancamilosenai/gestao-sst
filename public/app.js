@@ -125,6 +125,10 @@ let inspectionReportsLoading = false;
 let inspectionReportsError = '';
 let driveContractorFolders = { active: [], archived: [], contractorRoot: null, archive: null };
 let driveContractorFoldersError = '';
+let driveWorksDirectory = { worksRoot: null, folders: [] };
+let driveWorksLoaded = false;
+let driveWorksLoading = false;
+let driveWorksError = '';
 let driveConnected = false;
 let gmailConnected = false;
 let driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', companyFolderIdsKey: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityDate: '', validityErrors: [], generation: 0 };
@@ -669,7 +673,7 @@ function render() {
   }
   const companyDetail = page === 'company-detail' ? companyById(record?.id) : null;
   const employeeDetail = page === 'employee-detail' ? employeeById(record?.id) : null;
-  const sectionName = page === 'gmail-settings' ? 'Avisos de vencimento' : activeSection === 'home' ? 'Visão geral' : activeSection === 'companies' ? 'Empreiteiras' : activeSection === 'employees' ? 'Colaboradores' : activeSection === 'technical' ? 'Área Técnica' : 'Configurações';
+  const sectionName = page === 'gmail-settings' ? 'Avisos de vencimento' : activeSection === 'home' ? 'Visão geral' : activeSection === 'companies' ? 'Empreiteiras' : activeSection === 'works' ? 'Obras' : activeSection === 'employees' ? 'Colaboradores' : activeSection === 'technical' ? 'Área Técnica' : 'Configurações';
   document.querySelector('#breadcrumb-current').textContent = companyDetail ? `Empreiteiras / ${companyDetail.name}`
     : page === 'drive-company-detail' ? `${driveCompanyView.returnPage === 'employees' ? 'Colaboradores' : 'Empreiteiras'} / ${driveCompanyView.companyName}${driveCompanyView.driveEmployee ? ` / ${driveCompanyView.driveEmployee.name}` : ''}`
       : page === 'drive-company-config' ? `Empreiteiras / ${driveCompanyView.companyName} / Configurar`
@@ -678,6 +682,7 @@ function render() {
     || (page === 'home' ? 'Bom dia, equipe' : sectionName);
   main.innerHTML = page === 'home' ? renderDashboard()
     : page === 'companies' ? renderCompanies()
+    : page === 'works' ? renderWorks()
     : page === 'employees' ? renderEmployees()
     : page === 'gmail-settings' ? renderGmailSettingsPage()
     : page === 'technical' ? renderTechnicalArea()
@@ -693,6 +698,7 @@ function render() {
   if (page === 'settings') loadSettingsData();
   if (page === 'gmail-settings') refreshManualSummaryButton();
   if (page === 'technical' && !inspectionReportsLoaded && !inspectionReportsLoading && !inspectionReportsError) void loadInspectionReports();
+  if (page === 'works' && !driveWorksLoaded && !driveWorksLoading && !driveWorksError) void loadDriveWorks();
   if (page === 'companies' || page === 'employees') void preloadBackgroundData();
 }
 
@@ -1674,6 +1680,35 @@ function renderDriveCompanyDrawer(companyFolderId) {
   return `<div class="scrim" data-action="close-overlay"></div><aside class="drawer narrow" role="dialog" aria-label="Prévia rápida da empreiteira do Drive"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PRÉVIA RÁPIDA DA EMPREITEIRA</span><button class="close-button" data-action="close-overlay" aria-label="Fechar">×</button></div><span class="company-avatar" style="width:42px;height:42px;margin-top:17px">${initials(company.name)}</span><h2>${escapeHtml(company.name)}</h2><small class="record-author">Pasta sincronizada do Drive · somente consulta</small><span class="pill ${companyIgnored(company) ? 'inactive' : companyListStatus(company)}">${status}</span><button class="text-button drawer-open-page" data-action="open-drive-company" data-id="${escapeHtml(companyFolderId)}" data-value="${escapeHtml(company.driveFolderName || company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}">Abrir página completa →</button></div><div class="drawer-body"><div class="drawer-facts"><div><span>COLABORADORES ATIVOS</span><strong>${directoryLoaded ? activeCount : '…'}</strong></div><div><span>COLABORADORES DESLIGADOS</span><strong>${directoryLoaded ? inactiveCount : '…'}</strong></div><div><span>PJ</span><strong>${directoryLoaded ? pjCount : '…'}</strong></div><div><span>VALIDAÇÃO</span><strong><span class="pill ${validity.className}">${escapeHtml(validity.label)}</span></strong><small>${escapeHtml(validity.detail)}</small></div></div>${!directoryLoaded ? '<div class="no-data"><strong>Carregando colaboradores e obras…</strong></div>' : works.length ? `<div class="drawer-section-title"><div><h3>Obras</h3><small>${works.length} obra(s) configurada(s)</small></div></div><div class="history">${workRows}</div>` : '<div class="no-data"><strong>Obras ainda não configuradas</strong><small>Os administradores e gestores podem configurar esta empreiteira.</small></div>'}${driveFolderLink(companyFolderId, '↗ Abrir pasta no Drive', 'button button-light')}<p class="hint">Os dados são consultados no Drive. O sistema não altera arquivos.</p></div></aside>`;
 }
 
+function renderWorks() {
+  const folders = driveWorksDirectory.folders || [];
+  const content = driveWorksError
+    ? `<div class="no-data"><strong>Não foi possível carregar as obras do Drive</strong><small>${escapeHtml(driveWorksError)}</small><button class="button button-light" type="button" data-action="reload-drive-works">Tentar novamente</button></div>`
+    : (driveWorksLoading || !driveWorksLoaded)
+      ? '<div class="no-data"><strong>Carregando obras do Drive…</strong><small>Consultando as pastas compartilhadas.</small></div>'
+      : folders.length
+        ? `<div class="history-list">${folders.map((folder) => `<div class="history-row"><i class="history-dot current"></i><span><strong>${escapeHtml(folder.name)}</strong><small>Pasta do Google Drive · somente consulta</small></span>${folder.webViewLink ? `<a class="button button-light" href="${escapeHtml(folder.webViewLink)}" target="_blank" rel="noopener noreferrer">Abrir no Drive</a>` : ''}</div>`).join('')}</div>`
+        : '<div class="no-data"><strong>Nenhuma obra encontrada</strong><small>Não há pastas dentro de “OBRAS - ASSESSORIA”.</small></div>';
+  return `<div class="page-lead"><p>Obras sincronizadas do Drive. Cada pasta desta lista representa uma obra.</p><button class="button button-light" type="button" data-action="reload-drive-works" ${driveWorksLoading ? 'disabled' : ''}>Atualizar lista</button></div><section class="surface record-section"><div class="section-heading"><div><h2>Obras do Drive</h2><p>${driveWorksLoaded ? `${folders.length} pasta(s) encontrada(s)` : 'Pasta raiz: OBRAS - ASSESSORIA'}</p></div><span class="pill active">Somente consulta</span></div>${content}</section>`;
+}
+
+async function loadDriveWorks() {
+  if (driveWorksLoading) return;
+  driveWorksLoading = true;
+  driveWorksError = '';
+  if (page === 'works') render();
+  try {
+    driveWorksDirectory = await apiRequest('/drive/works');
+    if (!Array.isArray(driveWorksDirectory?.folders)) throw new Error('A API retornou as pastas em formato inesperado.');
+    driveWorksLoaded = true;
+  } catch (error) {
+    driveWorksError = error.message || 'Falha ao consultar as obras no Drive.';
+  } finally {
+    driveWorksLoading = false;
+    if (page === 'works') render();
+  }
+}
+
 function renderTechnicalArea() {
   const localTime = new Date().toTimeString().slice(0, 5);
   const reportsContent = inspectionReportsLoading
@@ -2249,7 +2284,12 @@ document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const { action, id, value } = button.dataset;
-  if (action === 'reload-inspection-reports') {
+  if (action === 'reload-drive-works') {
+    driveWorksLoaded = false;
+    driveWorksError = '';
+    void loadDriveWorks();
+  }
+  else if (action === 'reload-inspection-reports') {
     inspectionReportsError = '';
     void loadInspectionReports();
   }

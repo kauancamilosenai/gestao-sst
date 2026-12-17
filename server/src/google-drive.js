@@ -155,6 +155,31 @@ async function getContractorDirectory(accessToken) {
   return data;
 }
 
+let worksDirectoryCache = { expiresAt: 0, data: null };
+async function getWorksDirectory(accessToken) {
+  if (worksDirectoryCache.data && worksDirectoryCache.expiresAt > Date.now()) return worksDirectoryCache.data;
+  let parent = null;
+  for (const name of ['*ASSESSORIA EDS', '**EMPRESAS DE ASSESSORIA']) {
+    parent = await findDriveFolder(accessToken, name, parent?.id || null);
+    if (!parent) {
+      throw Object.assign(new Error(`Não encontrei a pasta “${name}” no caminho compartilhado do Drive.`), { status: 404, expose: true });
+    }
+  }
+  const workRootNames = ['OBRAS - ASSESSORIA', '**OBRAS - ASSESSORIA', '**OBRAS - ASSESSORIA**'];
+  let workRoot = null;
+  for (const name of workRootNames) {
+    workRoot = await findDriveFolder(accessToken, name, parent.id);
+    if (workRoot) break;
+  }
+  if (!workRoot) {
+    throw Object.assign(new Error('Não encontrei a pasta “OBRAS - ASSESSORIA” dentro de “**EMPRESAS DE ASSESSORIA”.'), { status: 404, expose: true });
+  }
+  const folders = await listChildFolders(accessToken, workRoot.id);
+  const data = { worksRoot: workRoot, folders };
+  worksDirectoryCache = { data, expiresAt: Date.now() + 30_000 };
+  return data;
+}
+
 function driveFileDateDetails(name = '') {
   const match = String(name).match(/(?:^|[^\d])(\d{4})[.\/_\-\s](\d{1,2})[.\/_\-\s](\d{1,2})(?!\d)|(?:^|[^\d])(\d{1,2})[.\/_\-\s](\d{1,2})[.\/_\-\s](\d{2,4})(?!\d)/);
   if (!match) return null;
@@ -785,6 +810,13 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
 
     res.set('Cache-Control', 'no-store');
     res.json({ contractorRoot, archive, active, archived, ignoredFolderIds: ignoredRows.map((row) => row.contractor_folder_id) });
+  }));
+
+  app.get('/api/drive/works', asyncRoute(async (_req, res) => {
+    const accessToken = await getAccessToken();
+    const { worksRoot, folders } = await getWorksDirectory(accessToken);
+    res.set('Cache-Control', 'no-store');
+    res.json({ worksRoot, folders });
   }));
 
   app.get('/api/drive/contractor-folders', asyncRoute(async (req, res) => {
