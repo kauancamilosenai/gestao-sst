@@ -119,6 +119,10 @@ let settingsDataLoaded = false;
 let settingsDataPromise = null;
 let remoteDataLoaded = false;
 let remoteDataLoadError = '';
+let inspectionReports = [];
+let inspectionReportsLoaded = false;
+let inspectionReportsLoading = false;
+let inspectionReportsError = '';
 let driveContractorFolders = { active: [], archived: [], contractorRoot: null, archive: null };
 let driveContractorFoldersError = '';
 let driveConnected = false;
@@ -665,7 +669,7 @@ function render() {
   }
   const companyDetail = page === 'company-detail' ? companyById(record?.id) : null;
   const employeeDetail = page === 'employee-detail' ? employeeById(record?.id) : null;
-  const sectionName = page === 'gmail-settings' ? 'Avisos de vencimento' : activeSection === 'home' ? 'Visão geral' : activeSection === 'companies' ? 'Empreiteiras' : activeSection === 'employees' ? 'Colaboradores' : 'Configurações';
+  const sectionName = page === 'gmail-settings' ? 'Avisos de vencimento' : activeSection === 'home' ? 'Visão geral' : activeSection === 'companies' ? 'Empreiteiras' : activeSection === 'employees' ? 'Colaboradores' : activeSection === 'technical' ? 'Área Técnica' : 'Configurações';
   document.querySelector('#breadcrumb-current').textContent = companyDetail ? `Empreiteiras / ${companyDetail.name}`
     : page === 'drive-company-detail' ? `${driveCompanyView.returnPage === 'employees' ? 'Colaboradores' : 'Empreiteiras'} / ${driveCompanyView.companyName}${driveCompanyView.driveEmployee ? ` / ${driveCompanyView.driveEmployee.name}` : ''}`
       : page === 'drive-company-config' ? `Empreiteiras / ${driveCompanyView.companyName} / Configurar`
@@ -676,6 +680,7 @@ function render() {
     : page === 'companies' ? renderCompanies()
     : page === 'employees' ? renderEmployees()
     : page === 'gmail-settings' ? renderGmailSettingsPage()
+    : page === 'technical' ? renderTechnicalArea()
     : page === 'settings' ? renderSystemSettings()
     : page === 'company-detail' ? renderCompanyPage(companyDetail)
     : page === 'drive-company-detail' ? renderDriveCompanyPage()
@@ -687,6 +692,7 @@ function render() {
   renderDrawer();
   if (page === 'settings') loadSettingsData();
   if (page === 'gmail-settings') refreshManualSummaryButton();
+  if (page === 'technical' && !inspectionReportsLoaded && !inspectionReportsLoading && !inspectionReportsError) void loadInspectionReports();
   if (page === 'companies' || page === 'employees') void preloadBackgroundData();
 }
 
@@ -1668,6 +1674,50 @@ function renderDriveCompanyDrawer(companyFolderId) {
   return `<div class="scrim" data-action="close-overlay"></div><aside class="drawer narrow" role="dialog" aria-label="Prévia rápida da empreiteira do Drive"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PRÉVIA RÁPIDA DA EMPREITEIRA</span><button class="close-button" data-action="close-overlay" aria-label="Fechar">×</button></div><span class="company-avatar" style="width:42px;height:42px;margin-top:17px">${initials(company.name)}</span><h2>${escapeHtml(company.name)}</h2><small class="record-author">Pasta sincronizada do Drive · somente consulta</small><span class="pill ${companyIgnored(company) ? 'inactive' : companyListStatus(company)}">${status}</span><button class="text-button drawer-open-page" data-action="open-drive-company" data-id="${escapeHtml(companyFolderId)}" data-value="${escapeHtml(company.driveFolderName || company.name)}" data-parent-id="${escapeHtml(company.driveParentFolderId || '')}" data-archive="${company.driveArchive ? 'true' : 'false'}">Abrir página completa →</button></div><div class="drawer-body"><div class="drawer-facts"><div><span>COLABORADORES ATIVOS</span><strong>${directoryLoaded ? activeCount : '…'}</strong></div><div><span>COLABORADORES DESLIGADOS</span><strong>${directoryLoaded ? inactiveCount : '…'}</strong></div><div><span>PJ</span><strong>${directoryLoaded ? pjCount : '…'}</strong></div><div><span>VALIDAÇÃO</span><strong><span class="pill ${validity.className}">${escapeHtml(validity.label)}</span></strong><small>${escapeHtml(validity.detail)}</small></div></div>${!directoryLoaded ? '<div class="no-data"><strong>Carregando colaboradores e obras…</strong></div>' : works.length ? `<div class="drawer-section-title"><div><h3>Obras</h3><small>${works.length} obra(s) configurada(s)</small></div></div><div class="history">${workRows}</div>` : '<div class="no-data"><strong>Obras ainda não configuradas</strong><small>Os administradores e gestores podem configurar esta empreiteira.</small></div>'}${driveFolderLink(companyFolderId, '↗ Abrir pasta no Drive', 'button button-light')}<p class="hint">Os dados são consultados no Drive. O sistema não altera arquivos.</p></div></aside>`;
 }
 
+function renderTechnicalArea() {
+  const reportsContent = inspectionReportsLoading
+    ? '<div class="no-data"><strong>Carregando relatórios…</strong></div>'
+    : inspectionReportsError
+      ? `<div class="no-data"><strong>Não foi possível carregar os relatórios</strong><small>${escapeHtml(inspectionReportsError)}</small><button class="button button-light" type="button" data-action="reload-inspection-reports">Tentar novamente</button></div>`
+      : inspectionReports.length
+        ? `<div class="inspection-report-list">${inspectionReports.map((report) => `<article class="inspection-report-card"><div class="inspection-report-top"><div><span class="eyebrow">${formatDate(report.inspectedOn)}</span><h3>${escapeHtml(report.title)}</h3></div><span class="pill active">Registrado</span></div><div class="inspection-report-meta"><span><small>EMPREITEIRA</small><strong>${escapeHtml(report.contractorName || 'Não vinculada')}</strong></span><span><small>OBRA / LOCAL</small><strong>${escapeHtml(report.workName)}</strong></span><span><small>RESPONSÁVEL</small><strong>${escapeHtml(report.responsibleName)}</strong></span></div><p>${escapeHtml(report.description)}</p>${report.observations ? `<div class="inspection-observations"><strong>Observações</strong><p>${escapeHtml(report.observations)}</p></div>` : ''}</article>`).join('')}</div>`
+        : '<div class="no-data"><strong>Nenhum relatório cadastrado</strong><small>Use o formulário para registrar a primeira inspeção.</small></div>';
+  return `<div class="technical-page"><div class="page-lead"><p>Ferramentas de apoio técnico para a rotina da equipe.</p><span class="pill active">Módulo inicial</span></div><section class="surface technical-intro"><span class="settings-card-icon">🛠️</span><div><span class="eyebrow">ÁREA TÉCNICA</span><h2>Relatórios de inspeção</h2><p>Registre inspeções e consulte o histórico da equipe. As informações ficam salvas no sistema.</p></div></section><div class="technical-grid"><section class="surface record-section inspection-create-section"><div class="section-heading"><div><h2>Novo relatório</h2><p>Registre os dados principais da inspeção.</p></div></div><form class="inspection-form" data-form="inspection-report"><label class="field">Título do relatório<input name="title" maxlength="160" required placeholder="Ex.: Inspeção de segurança semanal"></label><label class="field">Empreiteira <small>opcional</small><select name="contractorId"><option value="">Não vinculada a cadastro</option>${data.companies.filter((company) => company.status === 'active').map((company) => `<option value="${escapeHtml(company.id)}">${escapeHtml(company.name)}</option>`).join('')}</select></label><label class="field">Obra / local<input name="workName" maxlength="200" required placeholder="Nome da obra ou local inspecionado"></label><label class="field">Data da inspeção<input name="inspectedOn" type="date" value="${todayISO()}" required></label><label class="field">Descrição da inspeção<textarea name="description" maxlength="10000" rows="4" required placeholder="Descreva o que foi inspecionado e o resultado geral"></textarea></label><label class="field">Observações e ações necessárias <small>opcional</small><textarea name="observations" maxlength="10000" rows="3" placeholder="Registre pendências, responsáveis ou prazos"></textarea></label><div class="inspection-photo-note"><strong>Fotos e PDF</strong><span>O envio de fotos ao Drive e a geração do PDF serão adicionados em uma próxima etapa. Nenhum arquivo será gravado no Drive nesta versão.</span></div><button class="button button-primary" type="submit">Salvar relatório</button></form></section><section class="surface record-section inspection-history-section"><div class="section-heading"><div><h2>Relatórios registrados</h2><p>${inspectionReports.length} relatório(s) no histórico.</p></div><button class="button button-light" type="button" data-action="reload-inspection-reports">Atualizar</button></div>${reportsContent}</section></div></div>`;
+}
+
+async function loadInspectionReports() {
+  if (inspectionReportsLoading) return;
+  inspectionReportsLoading = true;
+  inspectionReportsError = '';
+  if (page === 'technical') render();
+  try {
+    const reports = await apiRequest('/inspection-reports');
+    if (!Array.isArray(reports)) throw new Error('A API retornou os relatórios em formato inesperado.');
+    inspectionReports = reports;
+    inspectionReportsLoaded = true;
+  } catch (error) {
+    inspectionReportsError = error.message;
+  } finally {
+    inspectionReportsLoading = false;
+    if (page === 'technical') render();
+  }
+}
+
+async function createInspectionReport(values, form) {
+  const submitButton = form.querySelector('[type="submit"]');
+  if (submitButton) { submitButton.disabled = true; submitButton.textContent = 'Salvando…'; }
+  try {
+    const report = await apiRequest('/inspection-reports', { method: 'POST', body: values });
+    inspectionReports = [report, ...inspectionReports].sort((a, b) => String(b.inspectedOn).localeCompare(String(a.inspectedOn)));
+    inspectionReportsLoaded = true;
+    render();
+    showToast('Relatório de inspeção salvo.');
+  } catch (error) {
+    reportApiError(error);
+    if (submitButton?.isConnected) { submitButton.disabled = false; submitButton.textContent = 'Salvar relatório'; }
+  }
+}
+
 function renderGmailSettingsPage() {
   const connection = '<div class="settings-group" id="gmail-connection-status"><h3>Conferindo conexão do Gmail…</h3><button class="button button-primary" data-action="connect-gmail">Conectar meu Gmail</button><button class="button button-light" data-action="disconnect-gmail" hidden>Desconectar meu Gmail</button><small>Os envios manuais usam a conta conectada pelo usuário atual.</small><p class="gmail-account-email" data-gmail-account-email hidden></p></div>';
   const testEmail = '<div class="settings-group"><h3>Testar envio</h3><small>Envie uma mensagem de teste pela sua conta Gmail. Isso não ativa os avisos automáticos.</small><label>Enviar teste para<input name="testRecipient" type="email" maxlength="254" placeholder="voce@empresa.com.br" required></label><button class="button button-light" type="button" data-action="send-gmail-test" disabled>Enviar e-mail de teste</button></div>';
@@ -2198,7 +2248,11 @@ document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const { action, id, value } = button.dataset;
-  if (action === 'show-expiring-employees') {
+  if (action === 'reload-inspection-reports') {
+    inspectionReportsError = '';
+    void loadInspectionReports();
+  }
+  else if (action === 'show-expiring-employees') {
     page = 'employees';
     employeeFilters = { search: '', companyId: '', status: '', documentState: 'expiring', validity: '' };
     employeePage = 1;
@@ -2406,6 +2460,7 @@ document.addEventListener('submit', (event) => {
   if (form.dataset.form === 'employee') createEmployee(values);
   if (form.dataset.form === 'document') createDocument(values);
   if (form.dataset.form === 'notifications') saveNotifications(values, form);
+  if (form.dataset.form === 'inspection-report') createInspectionReport(values, form);
   if (form.dataset.form === 'profile') updateProfile(values);
   if (form.dataset.form === 'drive-search' && values.query?.trim()) searchDriveFiles(values.query.trim());
 });

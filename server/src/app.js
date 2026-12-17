@@ -149,6 +149,48 @@ app.post('/api/employees', requireRole('admin', 'manager'), asyncRoute(async (re
   res.status(201).json(row);
 }));
 
+app.get('/api/inspection-reports', asyncRoute(async (_req, res) => {
+  const { rows } = await pool.query(`SELECT r.id,r.title,r.contractor_id AS "contractorId",c.name AS "contractorName",
+    r.work_name AS "workName",r.inspected_on AS "inspectedOn",r.description,r.observations,
+    r.responsible_name AS "responsibleName",r.created_at AS "createdAt"
+    FROM inspection_reports r LEFT JOIN contractors c ON c.id=r.contractor_id
+    ORDER BY r.inspected_on DESC,r.created_at DESC LIMIT 500`);
+  res.set('Cache-Control', 'no-store');
+  res.json(rows);
+}));
+
+app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
+  const title = String(req.body?.title || '').trim();
+  const workName = String(req.body?.workName || '').trim();
+  const inspectedOn = String(req.body?.inspectedOn || '');
+  const description = String(req.body?.description || '').trim();
+  const observations = String(req.body?.observations || '').trim();
+  const contractorId = req.body?.contractorId ? String(req.body.contractorId) : null;
+  if (!title || title.length > 160) throw bad('Informe um título de até 160 caracteres.');
+  if (!workName || workName.length > 200) throw bad('Informe a obra ou local da inspeção (até 200 caracteres).');
+  const parsedInspectionDate = new Date(`${inspectedOn}T12:00:00Z`);
+  if (!isISODate(inspectedOn) || Number.isNaN(parsedInspectionDate.getTime()) || parsedInspectionDate.toISOString().slice(0, 10) !== inspectedOn) {
+    throw bad('Informe uma data de inspeção válida.');
+  }
+  if (!description || description.length > 10000) throw bad('Descreva a inspeção (até 10.000 caracteres).');
+  if (observations.length > 10000) throw bad('As observações devem ter até 10.000 caracteres.');
+  const row = await withTransaction(async (client) => {
+    if (contractorId) {
+      const { rows: [contractor] } = await client.query('SELECT id FROM contractors WHERE id=$1', [contractorId]);
+      if (!contractor) throw bad('A empreiteira selecionada não foi encontrada nos cadastros do sistema.');
+    }
+    const { rows: [report] } = await client.query(`INSERT INTO inspection_reports
+      (title,contractor_id,work_name,inspected_on,description,observations,responsible_name,created_by_user_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+      RETURNING id,title,contractor_id AS "contractorId",work_name AS "workName",inspected_on AS "inspectedOn",
+        description,observations,responsible_name AS "responsibleName",created_at AS "createdAt"`,
+    [title, contractorId, workName, inspectedOn, description, observations, req.user.full_name, req.user.id]);
+    await audit(client, req.user, 'inspection_report', report.id, 'created', { title, workName, inspectedOn });
+    return report;
+  });
+  res.status(201).json(row);
+}));
+
 app.delete('/api/employees/:id', requireRole('admin'), asyncRoute(async (req, res) => {
   const result = await withTransaction(async (client) => {
     const { rows: [employee] } = await client.query('SELECT id,full_name FROM employees WHERE id=$1 FOR UPDATE', [req.params.id]);
