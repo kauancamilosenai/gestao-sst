@@ -174,12 +174,14 @@ async function getWorksDirectory(accessToken) {
   if (!workRoot) {
     throw Object.assign(new Error('Não encontrei a pasta “OBRAS - ASSESSORIA” dentro de “**EMPRESAS DE ASSESSORIA”.'), { status: 404, expose: true });
   }
-  const folders = await listChildFolders(accessToken, workRoot.id);
+  const workEntries = await listChildFolders(accessToken, workRoot.id);
   let archiveRoot = null;
   for (const name of ['*ENCERRADA - ASSESSORIA', 'ENCERRADA - ASSESSORIA']) {
-    archiveRoot = await findDriveFolder(accessToken, name, parent.id);
+    archiveRoot = workEntries.find((folder) => folder.name?.trim().toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))
+      || await findDriveFolder(accessToken, name, parent.id);
     if (archiveRoot) break;
   }
+  const folders = workEntries.filter((folder) => folder.id !== archiveRoot?.id);
   const archivedFolders = archiveRoot ? await listChildFolders(accessToken, archiveRoot.id) : [];
   const data = { worksRoot: workRoot, folders, archiveRoot, archivedFolders };
   worksDirectoryCache = { data, expiresAt: Date.now() + 30_000 };
