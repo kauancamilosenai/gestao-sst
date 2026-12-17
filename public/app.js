@@ -667,6 +667,7 @@ function render() {
   const activeSection = page === 'gmail-settings' ? 'settings' : page === 'company-detail' || page === 'drive-company-config' || (page === 'drive-company-detail' && driveCompanyView.returnPage !== 'employees') ? 'companies' : page === 'drive-work-detail' ? 'works' : page === 'employee-detail' || (page === 'drive-company-detail' && driveCompanyView.returnPage === 'employees') ? 'employees' : page;
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.page === activeSection));
   document.querySelector('#nav-company-count').textContent = remoteDataLoaded ? companiesForTable().filter((company) => !companyIgnored(company) && companyListStatus(company) === 'active').length : '…';
+  document.querySelector('#nav-work-count').textContent = driveWorksLoaded ? (driveWorksDirectory.folders || []).length : '…';
   document.querySelector('#nav-employee-count').textContent = remoteDataLoaded ? data.employees.filter((employee) => employee.status === 'active').length + driveEmployeeDirectory.employees.filter((employee) => employee.status === 'active' || employee.status === 'pj').length : '…';
   document.querySelector('.button-drive')?.toggleAttribute('hidden', !isAdmin);
   if (!remoteDataLoaded) {
@@ -836,7 +837,7 @@ async function loadSettingsData(force = false) {
 async function preloadBackgroundData() {
   if (backgroundPreloadPromise) return backgroundPreloadPromise;
   backgroundPreloadPromise = (async () => {
-    await Promise.all([loadSettingsData(), loadDriveEmployeeDirectory()]);
+    await Promise.all([loadSettingsData(), loadDriveEmployeeDirectory(), loadDriveWorks()]);
     await loadDriveEmployeeDirectoryValidity();
   })().finally(() => { backgroundPreloadPromise = null; });
   return backgroundPreloadPromise;
@@ -1746,6 +1747,8 @@ async function loadDriveWorks() {
     driveWorksDirectory = await apiRequest('/drive/works');
     if (!Array.isArray(driveWorksDirectory?.folders) || !Array.isArray(driveWorksDirectory?.archivedFolders)) throw new Error('A API retornou as pastas em formato inesperado.');
     driveWorksLoaded = true;
+    const workCount = document.querySelector('#nav-work-count');
+    if (workCount) workCount.textContent = driveWorksDirectory.folders.length;
   } catch (error) {
     driveWorksError = error.message || 'Falha ao consultar as obras no Drive.';
   } finally {
