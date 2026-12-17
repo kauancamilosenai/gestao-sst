@@ -76,6 +76,8 @@ CREATE TABLE IF NOT EXISTS inspection_reports (
   title text NOT NULL,
   contractor_id uuid REFERENCES contractors(id) ON DELETE SET NULL,
   work_name text NOT NULL,
+  work_folder_id text,
+  location text NOT NULL DEFAULT '',
   inspected_on date NOT NULL,
   start_time time NOT NULL DEFAULT '08:00',
   description text NOT NULL,
@@ -86,8 +88,11 @@ CREATE TABLE IF NOT EXISTS inspection_reports (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS start_time time NOT NULL DEFAULT '08:00';
+ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS work_folder_id text;
+ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS location text NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS inspection_reports_date_idx ON inspection_reports(inspected_on DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS inspection_reports_contractor_idx ON inspection_reports(contractor_id, inspected_on DESC);
+CREATE INDEX IF NOT EXISTS inspection_reports_work_idx ON inspection_reports(work_folder_id, inspected_on DESC);
 
 CREATE TABLE IF NOT EXISTS employee_contractor_history (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

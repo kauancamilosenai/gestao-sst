@@ -188,6 +188,11 @@ async function getWorksDirectory(accessToken) {
   return data;
 }
 
+export async function findActiveDriveWork(folderId) {
+  const directory = await getWorksDirectory(await getAccessToken());
+  return directory.folders.find((folder) => folder.id === String(folderId)) || null;
+}
+
 function driveFileDateDetails(name = '') {
   const match = String(name).match(/(?:^|[^\d])(\d{4})[.\/_\-\s](\d{1,2})[.\/_\-\s](\d{1,2})(?!\d)|(?:^|[^\d])(\d{1,2})[.\/_\-\s](\d{1,2})[.\/_\-\s](\d{2,4})(?!\d)/);
   if (!match) return null;

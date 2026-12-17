@@ -6,7 +6,7 @@ import { assertDatabaseConfigured, pool, withTransaction } from './db.js';
 import { addYears, isISODate } from './dates.js';
 import { bootstrapAdmin, registerAuthRoutes } from './auth.js';
 import { initializeSchema } from './init-db.js';
-import { findDriveDocumentsExpiring, registerGoogleDriveRoutes, sendGmailMessage } from './google-drive.js';
+import { findActiveDriveWork, findDriveDocumentsExpiring, registerGoogleDriveRoutes, sendGmailMessage } from './google-drive.js';
 
 export const app = express();
 if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
@@ -151,7 +151,7 @@ app.post('/api/employees', requireRole('admin', 'manager'), asyncRoute(async (re
 
 app.get('/api/inspection-reports', asyncRoute(async (_req, res) => {
   const { rows } = await pool.query(`SELECT r.id,r.title,r.contractor_id AS "contractorId",c.name AS "contractorName",
-    r.work_name AS "workName",r.inspected_on AS "inspectedOn",to_char(r.start_time,'HH24:MI') AS "startTime",r.description,r.observations,
+    r.work_name AS "workName",r.work_folder_id AS "workFolderId",r.location,r.inspected_on AS "inspectedOn",to_char(r.start_time,'HH24:MI') AS "startTime",r.description,r.observations,
     r.responsible_name AS "responsibleName",r.created_at AS "createdAt"
     FROM inspection_reports r LEFT JOIN contractors c ON c.id=r.contractor_id
     ORDER BY r.inspected_on DESC,r.start_time DESC,r.created_at DESC LIMIT 500`);
@@ -161,14 +161,15 @@ app.get('/api/inspection-reports', asyncRoute(async (_req, res) => {
 
 app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
   const title = String(req.body?.title || '').trim();
-  const workName = String(req.body?.workName || '').trim();
+  const workFolderId = String(req.body?.workFolderId || '').trim();
+  const location = String(req.body?.location || '').trim();
   const inspectedOn = String(req.body?.inspectedOn || '');
   const startTime = String(req.body?.startTime || '');
   const description = String(req.body?.description || '').trim();
   const observations = String(req.body?.observations || '').trim();
-  const contractorId = req.body?.contractorId ? String(req.body.contractorId) : null;
   if (!title || title.length > 160) throw bad('Informe um título de até 160 caracteres.');
-  if (!workName || workName.length > 200) throw bad('Informe a obra ou local da inspeção (até 200 caracteres).');
+  if (!workFolderId || workFolderId.length > 300 || /[\r\n]/.test(workFolderId)) throw bad('Selecione uma obra ligada no Drive.');
+  if (location.length > 200) throw bad('A descrição do local deve ter até 200 caracteres.');
   const parsedInspectionDate = new Date(`${inspectedOn}T12:00:00Z`);
   if (!isISODate(inspectedOn) || Number.isNaN(parsedInspectionDate.getTime()) || parsedInspectionDate.toISOString().slice(0, 10) !== inspectedOn) {
     throw bad('Informe uma data de inspeção válida.');
@@ -176,18 +177,17 @@ app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(startTime)) throw bad('Informe um horário de início válido.');
   if (!description || description.length > 10000) throw bad('Descreva a inspeção (até 10.000 caracteres).');
   if (observations.length > 10000) throw bad('As observações devem ter até 10.000 caracteres.');
+  const selectedWork = await findActiveDriveWork(workFolderId);
+  if (!selectedWork) throw bad('A obra selecionada não está entre as obras ligadas do Drive. Atualize a lista e tente novamente.');
+  const workName = selectedWork.name;
   const row = await withTransaction(async (client) => {
-    if (contractorId) {
-      const { rows: [contractor] } = await client.query('SELECT id FROM contractors WHERE id=$1', [contractorId]);
-      if (!contractor) throw bad('A empreiteira selecionada não foi encontrada nos cadastros do sistema.');
-    }
     const { rows: [report] } = await client.query(`INSERT INTO inspection_reports
-      (title,contractor_id,work_name,inspected_on,start_time,description,observations,responsible_name,created_by_user_id)
-      VALUES($1,$2,$3,$4,$5::time,$6,$7,$8,$9)
-      RETURNING id,title,contractor_id AS "contractorId",work_name AS "workName",inspected_on AS "inspectedOn",
+      (title,work_name,work_folder_id,location,inspected_on,start_time,description,observations,responsible_name,created_by_user_id)
+      VALUES($1,$2,$3,$4,$5,$6::time,$7,$8,$9,$10)
+      RETURNING id,title,work_name AS "workName",work_folder_id AS "workFolderId",location,inspected_on AS "inspectedOn",
         to_char(start_time,'HH24:MI') AS "startTime",description,observations,responsible_name AS "responsibleName",created_at AS "createdAt"`,
-    [title, contractorId, workName, inspectedOn, startTime, description, observations, req.user.full_name, req.user.id]);
-    await audit(client, req.user, 'inspection_report', report.id, 'created', { title, workName, inspectedOn, startTime });
+    [title, workName, workFolderId, location, inspectedOn, startTime, description, observations, req.user.full_name, req.user.id]);
+    await audit(client, req.user, 'inspection_report', report.id, 'created', { title, workName, workFolderId, location, inspectedOn, startTime });
     return report;
   });
   res.status(201).json(row);
