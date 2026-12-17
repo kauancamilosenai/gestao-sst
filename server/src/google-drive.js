@@ -175,7 +175,13 @@ async function getWorksDirectory(accessToken) {
     throw Object.assign(new Error('Não encontrei a pasta “OBRAS - ASSESSORIA” dentro de “**EMPRESAS DE ASSESSORIA”.'), { status: 404, expose: true });
   }
   const folders = await listChildFolders(accessToken, workRoot.id);
-  const data = { worksRoot: workRoot, folders };
+  let archiveRoot = null;
+  for (const name of ['*ENCERRADA - ASSESSORIA', 'ENCERRADA - ASSESSORIA']) {
+    archiveRoot = await findDriveFolder(accessToken, name, parent.id);
+    if (archiveRoot) break;
+  }
+  const archivedFolders = archiveRoot ? await listChildFolders(accessToken, archiveRoot.id) : [];
+  const data = { worksRoot: workRoot, folders, archiveRoot, archivedFolders };
   worksDirectoryCache = { data, expiresAt: Date.now() + 30_000 };
   return data;
 }
@@ -814,15 +820,13 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
 
   app.get('/api/drive/works', asyncRoute(async (_req, res) => {
     const accessToken = await getAccessToken();
-    const { worksRoot, folders } = await getWorksDirectory(accessToken);
+    const { worksRoot, folders, archiveRoot, archivedFolders } = await getWorksDirectory(accessToken);
+    const withDriveLinks = (items) => items.map((folder) => ({
+      ...folder,
+      webViewLink: folder.webViewLink || `https://drive.google.com/drive/folders/${encodeURIComponent(folder.id)}`,
+    }));
     res.set('Cache-Control', 'no-store');
-    res.json({
-      worksRoot,
-      folders: folders.map((folder) => ({
-        ...folder,
-        webViewLink: folder.webViewLink || `https://drive.google.com/drive/folders/${encodeURIComponent(folder.id)}`,
-      })),
-    });
+    res.json({ worksRoot, folders: withDriveLinks(folders), archiveRoot, archivedFolders: withDriveLinks(archivedFolders) });
   }));
 
   app.get('/api/drive/contractor-folders', asyncRoute(async (req, res) => {

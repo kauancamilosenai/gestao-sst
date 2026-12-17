@@ -125,7 +125,7 @@ let inspectionReportsLoading = false;
 let inspectionReportsError = '';
 let driveContractorFolders = { active: [], archived: [], contractorRoot: null, archive: null };
 let driveContractorFoldersError = '';
-let driveWorksDirectory = { worksRoot: null, folders: [] };
+let driveWorksDirectory = { worksRoot: null, folders: [], archiveRoot: null, archivedFolders: [] };
 let driveWorksLoaded = false;
 let driveWorksLoading = false;
 let driveWorksError = '';
@@ -1684,10 +1684,11 @@ function renderDriveCompanyDrawer(companyFolderId) {
 
 function renderWorks() {
   const folders = [...(driveWorksDirectory.folders || [])].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  const archivedFolders = [...(driveWorksDirectory.archivedFolders || [])].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   const activeCount = driveWorksLoaded ? folders.length : 0;
-  const inactiveCount = 0;
+  const inactiveCount = driveWorksLoaded ? archivedFolders.length : 0;
   const ignoredCount = 0;
-  const visibleFolders = driveWorksTab === 'active' ? folders : [];
+  const visibleFolders = driveWorksTab === 'active' ? folders : driveWorksTab === 'inactive' ? archivedFolders : [];
   const filtered = visibleFolders.filter((folder) => folder.name.toLocaleLowerCase('pt-BR').includes(driveWorksSearch.toLocaleLowerCase('pt-BR')));
   const rows = driveWorksError
     ? `<tr><td colspan="3"><div class="no-data"><strong>Não foi possível carregar as obras do Drive</strong><small>${escapeHtml(driveWorksError)}</small><button class="button button-light" type="button" data-action="reload-drive-works">Tentar novamente</button></div></td></tr>`
@@ -1695,7 +1696,7 @@ function renderWorks() {
       ? '<tr><td colspan="3"><div class="no-data"><strong>Carregando obras do Drive…</strong><small>Consultando as pastas compartilhadas.</small></div></td></tr>'
       : filtered.length
         ? filtered.map((folder) => `<tr><td><span class="company-avatar">${initials(folder.name)}</span><strong>${escapeHtml(folder.name)}</strong><small class="record-author">Pasta sincronizada do Drive · somente consulta</small></td><td>Google Drive</td><td>${folder.webViewLink ? `<a class="text-button" href="${escapeHtml(folder.webViewLink)}" target="_blank" rel="noopener noreferrer">↗ Abrir no Drive</a>` : '<span class="settings-note">Link indisponível</span>'}</td></tr>`).join('')
-        : `<tr><td colspan="3"><div class="no-data"><strong>${driveWorksSearch ? 'Nenhuma obra encontrada' : driveWorksTab === 'ignored' ? 'Nenhuma obra ignorada' : driveWorksTab === 'inactive' ? 'Nenhuma obra desligada' : 'Nenhuma pasta de obra encontrada'}</strong><small>${driveWorksSearch ? 'Ajuste o termo da busca.' : driveWorksTab === 'ignored' ? 'A configuração para ignorar obras será adicionada futuramente.' : driveWorksTab === 'inactive' ? 'A classificação de obras desligadas ainda não está configurada.' : 'Não há pastas dentro de “OBRAS - ASSESSORIA”.'}</small></div></td></tr>`;
+        : `<tr><td colspan="3"><div class="no-data"><strong>${driveWorksSearch ? 'Nenhuma obra encontrada' : driveWorksTab === 'ignored' ? 'Nenhuma obra ignorada' : driveWorksTab === 'inactive' ? 'Nenhuma obra desligada encontrada' : 'Nenhuma pasta de obra encontrada'}</strong><small>${driveWorksSearch ? 'Ajuste o termo da busca.' : driveWorksTab === 'ignored' ? 'A configuração para ignorar obras será adicionada futuramente.' : driveWorksTab === 'inactive' ? driveWorksDirectory.archiveRoot ? 'Não há pastas dentro de “ENCERRADA - ASSESSORIA”.' : 'A pasta “ENCERRADA - ASSESSORIA” não foi encontrada no Drive.' : 'Não há pastas dentro de “OBRAS - ASSESSORIA”.'}</small></div></td></tr>`;
   return `<div class="page-lead"><p>Pastas de obras sincronizadas do Drive, somente para consulta.</p><button class="button button-light" type="button" data-action="reload-drive-works" ${driveWorksLoading ? 'disabled' : ''}>Atualizar lista</button></div><div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="works-search" value="${escapeHtml(driveWorksSearch)}" placeholder="Buscar obra…"></label><span class="results-count">${driveWorksLoaded ? `${filtered.length} obras` : '…'}</span></div><div class="section-tabs company-status-tabs" role="group" aria-label="Filtrar obras por situação"><button type="button" class="${driveWorksTab === 'active' ? 'active' : ''}" data-action="drive-works-status-filter" data-value="active" aria-pressed="${driveWorksTab === 'active'}">Ligadas (${activeCount})</button><button type="button" class="${driveWorksTab === 'inactive' ? 'active' : ''}" data-action="drive-works-status-filter" data-value="inactive" aria-pressed="${driveWorksTab === 'inactive'}">Desligadas (${inactiveCount})</button><button type="button" class="${driveWorksTab === 'ignored' ? 'active' : ''}" data-action="drive-works-status-filter" data-value="ignored" aria-pressed="${driveWorksTab === 'ignored'}">Ignoradas (${ignoredCount})</button></div><div class="surface table-wrap"><table><thead><tr><th>OBRA</th><th>ORIGEM</th><th>PASTA DRIVE</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
@@ -1706,7 +1707,7 @@ async function loadDriveWorks() {
   if (page === 'works') render();
   try {
     driveWorksDirectory = await apiRequest('/drive/works');
-    if (!Array.isArray(driveWorksDirectory?.folders)) throw new Error('A API retornou as pastas em formato inesperado.');
+    if (!Array.isArray(driveWorksDirectory?.folders) || !Array.isArray(driveWorksDirectory?.archivedFolders)) throw new Error('A API retornou as pastas em formato inesperado.');
     driveWorksLoaded = true;
   } catch (error) {
     driveWorksError = error.message || 'Falha ao consultar as obras no Drive.';
