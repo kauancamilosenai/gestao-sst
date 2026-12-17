@@ -816,7 +816,13 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const accessToken = await getAccessToken();
     const { worksRoot, folders } = await getWorksDirectory(accessToken);
     res.set('Cache-Control', 'no-store');
-    res.json({ worksRoot, folders });
+    res.json({
+      worksRoot,
+      folders: folders.map((folder) => ({
+        ...folder,
+        webViewLink: folder.webViewLink || `https://drive.google.com/drive/folders/${encodeURIComponent(folder.id)}`,
+      })),
+    });
   }));
 
   app.get('/api/drive/contractor-folders', asyncRoute(async (req, res) => {
