@@ -129,6 +129,7 @@ let driveWorksDirectory = { worksRoot: null, folders: [] };
 let driveWorksLoaded = false;
 let driveWorksLoading = false;
 let driveWorksError = '';
+let driveWorksSearch = '';
 let driveConnected = false;
 let gmailConnected = false;
 let driveEmployeeDirectory = { employees: [], assignments: [], errors: [], loading: false, loaded: false, error: '', companyFolderIdsKey: '', validityByEmployee: {}, validityLoading: false, validityLoaded: false, validityDate: '', validityErrors: [], generation: 0 };
@@ -1681,15 +1682,16 @@ function renderDriveCompanyDrawer(companyFolderId) {
 }
 
 function renderWorks() {
-  const folders = driveWorksDirectory.folders || [];
-  const content = driveWorksError
-    ? `<div class="no-data"><strong>Não foi possível carregar as obras do Drive</strong><small>${escapeHtml(driveWorksError)}</small><button class="button button-light" type="button" data-action="reload-drive-works">Tentar novamente</button></div>`
+  const folders = [...(driveWorksDirectory.folders || [])].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  const filtered = folders.filter((folder) => folder.name.toLocaleLowerCase('pt-BR').includes(driveWorksSearch.toLocaleLowerCase('pt-BR')));
+  const rows = driveWorksError
+    ? `<tr><td colspan="3"><div class="no-data"><strong>Não foi possível carregar as obras do Drive</strong><small>${escapeHtml(driveWorksError)}</small><button class="button button-light" type="button" data-action="reload-drive-works">Tentar novamente</button></div></td></tr>`
     : (driveWorksLoading || !driveWorksLoaded)
-      ? '<div class="no-data"><strong>Carregando obras do Drive…</strong><small>Consultando as pastas compartilhadas.</small></div>'
-      : folders.length
-        ? `<div class="history-list">${folders.map((folder) => `<div class="history-row"><i class="history-dot current"></i><span><strong>${escapeHtml(folder.name)}</strong><small>Pasta do Google Drive · somente consulta</small></span>${folder.webViewLink ? `<a class="button button-light" href="${escapeHtml(folder.webViewLink)}" target="_blank" rel="noopener noreferrer">Abrir no Drive</a>` : ''}</div>`).join('')}</div>`
-        : '<div class="no-data"><strong>Nenhuma obra encontrada</strong><small>Não há pastas dentro de “OBRAS - ASSESSORIA”.</small></div>';
-  return `<div class="page-lead"><p>Obras sincronizadas do Drive. Cada pasta desta lista representa uma obra.</p><button class="button button-light" type="button" data-action="reload-drive-works" ${driveWorksLoading ? 'disabled' : ''}>Atualizar lista</button></div><section class="surface record-section"><div class="section-heading"><div><h2>Obras do Drive</h2><p>${driveWorksLoaded ? `${folders.length} pasta(s) encontrada(s)` : 'Pasta raiz: OBRAS - ASSESSORIA'}</p></div><span class="pill active">Somente consulta</span></div>${content}</section>`;
+      ? '<tr><td colspan="3"><div class="no-data"><strong>Carregando obras do Drive…</strong><small>Consultando as pastas compartilhadas.</small></div></td></tr>'
+      : filtered.length
+        ? filtered.map((folder) => `<tr><td><span class="company-avatar">${initials(folder.name)}</span><strong>${escapeHtml(folder.name)}</strong><small class="record-author">Pasta sincronizada do Drive · somente consulta</small></td><td>Google Drive</td><td>${folder.webViewLink ? `<a class="text-button" href="${escapeHtml(folder.webViewLink)}" target="_blank" rel="noopener noreferrer">↗ Abrir no Drive</a>` : '<span class="settings-note">Link indisponível</span>'}</td></tr>`).join('')
+        : `<tr><td colspan="3"><div class="no-data"><strong>${driveWorksSearch ? 'Nenhuma obra encontrada' : 'Nenhuma pasta de obra encontrada'}</strong><small>${driveWorksSearch ? 'Ajuste o termo da busca.' : 'Não há pastas dentro de “OBRAS - ASSESSORIA”.'}</small></div></td></tr>`;
+  return `<div class="page-lead"><p>Pastas de obras sincronizadas do Drive, somente para consulta.</p><button class="button button-light" type="button" data-action="reload-drive-works" ${driveWorksLoading ? 'disabled' : ''}>Atualizar lista</button></div><div class="toolbar surface"><label class="search"><span>⌕</span><input data-filter="works-search" value="${escapeHtml(driveWorksSearch)}" placeholder="Buscar obra…"></label><span class="results-count">${driveWorksLoaded ? `${filtered.length} obras` : '…'}</span></div><div class="surface table-wrap"><table><thead><tr><th>OBRA</th><th>ORIGEM</th><th>PASTA DRIVE</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 async function loadDriveWorks() {
@@ -2480,14 +2482,16 @@ document.addEventListener('input', (event) => {
     return;
   }
   if (target.matches('[data-expiry-draft]')) { expiryDrafts[target.dataset.expiryDraft] = target.value; return; }
-  if (!target.matches('[data-filter="employee-search"], [data-filter="company-search"]')) return;
+  if (!target.matches('[data-filter="employee-search"], [data-filter="company-search"], [data-filter="works-search"]')) return;
   const key = target.dataset.filter;
   const cursor = target.selectionStart;
   if (key === 'employee-search') { employeeFilters.search = target.value; employeePage = 1; }
-  else companyFilters.search = target.value;
+  else if (key === 'company-search') companyFilters.search = target.value;
+  else driveWorksSearch = target.value;
   const focusSelector = `[data-filter="${key}"]`;
   if (page === 'employees') main.innerHTML = renderEmployees();
-  else main.innerHTML = renderCompanies();
+  else if (page === 'companies') main.innerHTML = renderCompanies();
+  else if (page === 'works') main.innerHTML = renderWorks();
   const nextInput = document.querySelector(focusSelector);
   if (nextInput && nextInput.type !== 'file') { nextInput.focus(); if (typeof nextInput.setSelectionRange === 'function') nextInput.setSelectionRange(cursor, cursor); }
 });
