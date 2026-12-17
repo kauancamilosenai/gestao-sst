@@ -1703,8 +1703,11 @@ function renderWorks() {
 }
 
 function renderDriveWorkPage() {
-  const folders = (driveWorkView.entries || []).filter((entry) => entry.mimeType === 'application/vnd.google-apps.folder');
-  const files = (driveWorkView.entries || []).filter((entry) => entry.mimeType !== 'application/vnd.google-apps.folder');
+  const collator = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
+  const folders = (driveWorkView.entries || []).filter((entry) => entry.mimeType === 'application/vnd.google-apps.folder')
+    .sort((a, b) => collator.compare(a.name || '', b.name || ''));
+  const files = (driveWorkView.entries || []).filter((entry) => entry.mimeType !== 'application/vnd.google-apps.folder')
+    .sort((a, b) => collator.compare(a.name || '', b.name || ''));
   const content = driveWorkView.loading
     ? '<div class="no-data"><strong>Carregando conteúdo da obra…</strong></div>'
     : driveWorkView.error
