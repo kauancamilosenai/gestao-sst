@@ -75,6 +75,11 @@
 .nav-link:hover .nav-symbol { transform: scale(1.12) rotate(-4deg); }
 .nav-symbol { transition: transform .2s cubic-bezier(.2,.75,.25,1); }
 .nav-symbol { display: grid; flex: 0 0 20px; height: 20px; place-items: center; line-height: 1; }
+.nav-glyph { display: inline-block; transform: translateX(var(--nav-glyph-shift, 0)); }
+.nav-icon-contractor { --nav-glyph-shift: 8px; }
+.nav-icon-works { --nav-glyph-shift: -2px; }
+.nav-icon-employee { --nav-glyph-shift: 8px; }
+.nav-icon-technical { --nav-glyph-shift: -1px; }
 .metric:hover { transform: translateY(-4px); box-shadow: 0 12px 25px rgba(35,67,44,.08); }
 .attention-item:hover { transform: translateX(3px); }
 .attention-item:hover .file-icon,.doc-card:hover .file-icon { transform: rotate(-5deg) scale(1.07); }
