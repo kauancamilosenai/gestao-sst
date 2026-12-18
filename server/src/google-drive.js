@@ -512,7 +512,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     const { rows: [connection] } = await pool.query('SELECT connected_at,account_email FROM google_gmail_user_connections WHERE user_id=$1', [req.user.id]);
     const status = { configured: Boolean(process.env.GOOGLE_GMAIL_REDIRECT_URI), connected: Boolean(connection), connectedAt: connection?.connected_at || null };
     status.accountEmail = connection?.account_email || null;
-    if (req.user?.role === 'admin') {
+    if (req.user?.role === 'admin' || req.user?.role === 'manager') {
       const { rows: [settings] } = await pool.query(`SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,
         to_char(send_time,'HH24:MI') AS "sendTime",disabled_days AS "disabledDays",updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true`);
       status.notifications = settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly', sendTime: '09:00', disabledDays: [0, 6] };

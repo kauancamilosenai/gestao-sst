@@ -5,6 +5,7 @@ const API_BASE = '/api';
 const currentRole = document.body.dataset.userRole || 'viewer';
 const isAdmin = currentRole === 'admin';
 const canManageRecords = isAdmin || currentRole === 'manager';
+const canManageNotifications = canManageRecords;
 const DEFAULT_DRIVE_VALIDITY_RULES = [
   { name: 'Ficha Registro', number: '1', months: 0 }, { name: 'Ordem de Serviço', number: '2', months: 12 },
   { name: 'ASO', number: '3', months: 12 }, { name: 'Ficha de EPI', number: '4', months: 6 },
@@ -1853,10 +1854,10 @@ async function createInspectionReport(values, form) {
 function renderGmailSettingsPage() {
   const connection = '<div class="settings-group" id="gmail-connection-status"><h3>Conferindo conexão do Gmail…</h3><button class="button button-primary" data-action="connect-gmail">Conectar meu Gmail</button><button class="button button-light" data-action="disconnect-gmail" hidden>Desconectar meu Gmail</button><small>Os envios manuais usam a conta conectada pelo usuário atual.</small><p class="gmail-account-email" data-gmail-account-email hidden></p></div>';
   const testEmail = '<div class="settings-group"><h3>Testar envio</h3><small>Envie uma mensagem de teste pela sua conta Gmail. Isso não ativa os avisos automáticos.</small><label>Enviar teste para<input name="testRecipient" type="email" maxlength="254" placeholder="voce@empresa.com.br" required></label><button class="button button-light" type="button" data-action="send-gmail-test" disabled>Enviar e-mail de teste</button></div>';
-  const notificationSettings = isAdmin ? `<form class="gmail-settings-form" data-form="notifications">
+  const notificationSettings = canManageNotifications ? `<form class="gmail-settings-form" data-form="notifications">
         <div class="settings-group"><h3>Mensagem</h3><small>Adicione um ou mais endereços que receberão o resumo.</small><div class="recipient-fields" data-recipient-fields>${notificationRecipientFieldsMarkup()}</div><button class="button button-light" type="button" data-action="add-recipient">＋ Adicionar destinatário</button><label>Assunto<input name="subject" value="${escapeHtml(data.notifications.subject)}"></label><label>Mensagem de abertura<textarea name="intro" rows="4">${escapeHtml(data.notifications.intro)}</textarea></label></div>
-        <div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore"><option value="7" ${Number(data.notifications.daysBefore) === 7 ? 'selected' : ''}>7 dias antes</option><option value="14" ${Number(data.notifications.daysBefore) === 14 ? 'selected' : ''}>14 dias antes</option><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency"><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label><label>Horário do envio<select name="sendTime">${Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`).map((time) => `<option value="${time}" ${(data.notifications.sendTime || '09:00') === time ? 'selected' : ''}>${time}</option>`).join('')}</select><small>Horário de Brasília (GMT−3).</small></label><fieldset class="notification-days-setting"><legend>Dias sem envio</legend><p>Marque os dias em que não deseja receber o resumo automático.</p><div class="notification-day-markers" role="group" aria-label="Dias da semana sem envio">${notificationDayMarkersMarkup(data.notifications.disabledDays)}</div></fieldset><label class="accessibility-option"><span><strong>Ativar envio automático</strong><small>O cron enviará usando o Gmail do administrador que salvar esta configuração.</small></span><input type="checkbox" name="enabled" ${data.notifications.enabled ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label><button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div>
-        <p class="settings-note">A verificação roda a cada hora no horário de Brasília e respeita os dias bloqueados; na frequência semanal, o resumo sai no primeiro dia permitido da semana.</p>
+        ${isAdmin ? `<div class="settings-group"><h3>Quando avisar</h3><label>Antecedência<select name="daysBefore"><option value="7" ${Number(data.notifications.daysBefore) === 7 ? 'selected' : ''}>7 dias antes</option><option value="14" ${Number(data.notifications.daysBefore) === 14 ? 'selected' : ''}>14 dias antes</option><option value="30" ${Number(data.notifications.daysBefore) === 30 ? 'selected' : ''}>30 dias antes</option><option value="60" ${Number(data.notifications.daysBefore) === 60 ? 'selected' : ''}>60 dias antes</option><option value="90" ${Number(data.notifications.daysBefore) === 90 ? 'selected' : ''}>90 dias antes</option></select></label><label>Frequência do resumo<select name="frequency"><option value="daily" ${data.notifications.frequency === 'daily' ? 'selected' : ''}>Diária</option><option value="weekly" ${data.notifications.frequency === 'weekly' ? 'selected' : ''}>Semanal</option></select></label><label>Horário do envio<select name="sendTime">${Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`).map((time) => `<option value="${time}" ${(data.notifications.sendTime || '09:00') === time ? 'selected' : ''}>${time}</option>`).join('')}</select><small>Horário de Brasília (GMT−3).</small></label><fieldset class="notification-days-setting"><legend>Dias sem envio</legend><p>Marque os dias em que não deseja receber o resumo automático.</p><div class="notification-day-markers" role="group" aria-label="Dias da semana sem envio">${notificationDayMarkersMarkup(data.notifications.disabledDays)}</div></fieldset><label class="accessibility-option"><span><strong>Ativar envio automático</strong><small>O cron enviará usando o Gmail do administrador que salvar esta configuração.</small></span><input type="checkbox" name="enabled" ${data.notifications.enabled ? 'checked' : ''}><span class="accessibility-switch" aria-hidden="true"></span></label><button class="button button-light" type="button" data-action="email-preview">Visualizar resumo</button></div>
+        <p class="settings-note">A verificação roda a cada hora no horário de Brasília e respeita os dias bloqueados; na frequência semanal, o resumo sai no primeiro dia permitido da semana.</p>` : ''}
         <section class="surface gmail-manual-send"><div><h3>Resumo manual</h3><p>O envio manual usa os destinatários e as opções salvos acima, pela sua conta Gmail conectada.</p><small class="settings-note" data-summary-scan-status></small></div><button class="button button-primary" type="button" data-action="send-gmail-summary">Enviar resumo agora</button></section>
         <div class="gmail-settings-actions"><button class="button button-primary" type="submit">Salvar configurações</button></div>
       </form>` : `<section class="surface gmail-manual-send"><div><h3>Resumo manual</h3><p>O resumo será enviado aos destinatários configurados pela equipe, usando sua conta Gmail conectada.</p><small class="settings-note" data-summary-scan-status></small></div><button class="button button-primary" type="button" data-action="send-gmail-summary">Enviar resumo agora</button></section>`;
@@ -3150,7 +3151,7 @@ async function transferEmployee(id, trigger) {
 
 async function loadNotificationsSettings() {
   const form = document.querySelector('[data-form="notifications"]');
-  if (!form || !isAdmin) return;
+  if (!form || !canManageNotifications) return;
   try {
     const status = await apiRequest('/gmail/status');
     const settings = status.notifications;
@@ -3160,9 +3161,9 @@ async function loadNotificationsSettings() {
     if (recipients) recipients.innerHTML = notificationRecipientFieldsMarkup(settings.recipients || []);
     form.elements.subject.value = data.notifications.subject;
     form.elements.intro.value = data.notifications.intro;
-    form.elements.daysBefore.value = String(data.notifications.daysBefore);
-    form.elements.frequency.value = data.notifications.frequency;
-    form.elements.sendTime.value = data.notifications.sendTime || '09:00';
+    if (form.elements.daysBefore) form.elements.daysBefore.value = String(data.notifications.daysBefore);
+    if (form.elements.frequency) form.elements.frequency.value = data.notifications.frequency;
+    if (form.elements.sendTime) form.elements.sendTime.value = data.notifications.sendTime || '09:00';
     const disabledDays = Array.isArray(data.notifications.disabledDays) ? data.notifications.disabledDays.map(Number) : [0, 6];
     form.querySelectorAll('[data-action="toggle-notification-day"]').forEach((marker) => {
       const isBlocked = disabledDays.includes(Number(marker.dataset.day));
@@ -3170,28 +3171,30 @@ async function loadNotificationsSettings() {
       marker.classList.toggle('blocked', isBlocked);
       marker.querySelector('small').textContent = isBlocked ? 'Sem envio' : 'Envia';
     });
-    form.elements.enabled.checked = Boolean(data.notifications.enabled);
+    if (form.elements.enabled) form.elements.enabled.checked = Boolean(data.notifications.enabled);
     const button = form.querySelector('[type="submit"]');
     if (button) button.textContent = data.notifications.enabled ? 'Salvar configurações' : 'Salvar configurações';
   } catch (error) { showToast(`Não foi possível carregar as preferências de aviso: ${error.message}`); }
 }
 
 async function saveNotifications(values, form) {
-  if (!isAdmin) { showToast('Somente administradores podem salvar os avisos.'); return; }
+  if (!canManageNotifications) { showToast('Somente administradores e gestores podem salvar a mensagem dos avisos.'); return; }
   const next = {
-    enabled: Boolean(form.elements.enabled?.checked),
     recipients: [...form.querySelectorAll('[name="recipient"]')].map((input) => input.value.trim()).filter(Boolean),
     subject: String(values.subject || '').trim(), intro: String(values.intro || '').trim(),
+  };
+  if (isAdmin) Object.assign(next, {
+    enabled: Boolean(form.elements.enabled?.checked),
     daysBefore: [7, 14, 30, 60, 90].includes(Number(values.daysBefore)) ? Number(values.daysBefore) : 60,
     frequency: values.frequency === 'daily' ? 'daily' : 'weekly',
     sendTime: values.sendTime || '09:00',
     disabledDays: [...form.querySelectorAll('[data-action="toggle-notification-day"][aria-pressed="true"]')].map((marker) => Number(marker.dataset.day)),
-  };
+  });
   try {
     const saved = await apiRequest('/gmail/status', { method: 'PUT', body: next });
     data.notifications = { ...saved, recipients: saved.recipients.join(', ') };
     persist(); drawer = null; render();
-    showToast(saved.enabled ? 'Avisos automáticos ativados.' : 'Configurações de aviso salvas; envio automático desligado.');
+    showToast(isAdmin ? (saved.enabled ? 'Avisos automáticos ativados.' : 'Configurações de aviso salvas; envio automático desligado.') : 'Mensagem dos avisos atualizada.');
   } catch (error) { reportApiError(error); }
 }
 

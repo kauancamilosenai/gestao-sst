@@ -316,14 +316,21 @@ app.get('/api/dashboard', asyncRoute(async (_req, res) => {
   res.json({ ...summary, training_counts_by_month: trainings });
 }));
 
-for (const route of ['/api/notifications/settings', '/api/gmail/settings']) app.get(route, requireRole('admin'), asyncRoute(async (_req, res) => {
+for (const route of ['/api/notifications/settings', '/api/gmail/settings']) app.get(route, requireRole('admin', 'manager'), asyncRoute(async (_req, res) => {
   const { rows: [settings] } = await pool.query(`SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,
     to_char(send_time,'HH24:MI') AS "sendTime",disabled_days AS "disabledDays",updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true`);
   res.set('Cache-Control', 'no-store');
   res.json(settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly', sendTime: '09:00', disabledDays: [0, 6] });
 }));
 
-for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api/gmail/status']) app.put(route, requireRole('admin'), asyncRoute(async (req, res) => {
+for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api/gmail/status']) app.put(route, requireRole('admin', 'manager'), asyncRoute(async (req, res) => {
+  const isAdministrator = req.user.role === 'admin';
+  let existingSettings = null;
+  if (!isAdministrator) {
+    const { rows: [settings] } = await pool.query(`SELECT enabled,days_before AS "daysBefore",frequency,to_char(send_time,'HH24:MI') AS "sendTime",
+      disabled_days AS "disabledDays",updated_by_user_id AS "updatedByUserId" FROM email_notification_settings WHERE id=true`);
+    existingSettings = settings || null;
+  }
   const recipients = [...new Set((Array.isArray(req.body?.recipients) ? req.body.recipients : String(req.body?.recipients || '').split(/[;,\s]+/))
     .map((value) => String(value).trim().toLowerCase()).filter(Boolean))];
   if (recipients.length > 25 || recipients.some((email) => email.length > 254 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email))) {
@@ -331,17 +338,19 @@ for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api
   }
   const subject = String(req.body?.subject || '').trim();
   const intro = String(req.body?.intro || '').trim();
-  const daysBefore = Number(req.body?.daysBefore);
-  const frequency = req.body?.frequency === 'daily' ? 'daily' : 'weekly';
-  const sendTime = String(req.body?.sendTime || '09:00');
-  const disabledDays = [...new Set((Array.isArray(req.body?.disabledDays) ? req.body.disabledDays : [0, 6]).map(Number))].sort((a, b) => a - b);
-  const enabled = req.body?.enabled === true;
-  if (!subject || subject.length > 180 || !intro || intro.length > 2000 || ![7, 14, 30, 60, 90].includes(daysBefore)) throw bad('Confira assunto, mensagem e antecedência do aviso.');
-  if (!/^(?:[01]\d|2[0-3]):00$/.test(sendTime)) throw bad('Escolha um horário entre 00:00 e 23:00. O envio é agendado em hora cheia.');
-  if (disabledDays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) throw bad('Selecione dias da semana válidos.');
-  if (enabled && disabledDays.length === 7) throw bad('Libere pelo menos um dia da semana para o envio automático.');
-  if (enabled && (!recipients.length || !process.env.CRON_SECRET)) throw bad('Para ativar os avisos, informe destinatários e configure CRON_SECRET no Vercel.');
-  if (enabled) {
+  const daysBefore = isAdministrator ? Number(req.body?.daysBefore) : Number(existingSettings?.daysBefore || 60);
+  const frequency = isAdministrator ? (req.body?.frequency === 'daily' ? 'daily' : 'weekly') : (existingSettings?.frequency || 'weekly');
+  const sendTime = isAdministrator ? String(req.body?.sendTime || '09:00') : (existingSettings?.sendTime || '09:00');
+  const rawDisabledDays = isAdministrator ? (Array.isArray(req.body?.disabledDays) ? req.body.disabledDays : [0, 6]) : (existingSettings?.disabledDays || [0, 6]);
+  const disabledDays = [...new Set(rawDisabledDays.map(Number))].sort((a, b) => a - b);
+  const enabled = isAdministrator ? req.body?.enabled === true : Boolean(existingSettings?.enabled);
+  const updatedByUserId = isAdministrator ? req.user.id : (existingSettings?.updatedByUserId || null);
+  if (!subject || subject.length > 180 || !intro || intro.length > 2000 || (isAdministrator && ![7, 14, 30, 60, 90].includes(daysBefore))) throw bad('Confira assunto, mensagem e antecedência do aviso.');
+  if (isAdministrator && !/^(?:[01]\d|2[0-3]):00$/.test(sendTime)) throw bad('Escolha um horário entre 00:00 e 23:00. O envio é agendado em hora cheia.');
+  if (isAdministrator && disabledDays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) throw bad('Selecione dias da semana válidos.');
+  if (isAdministrator && enabled && disabledDays.length === 7) throw bad('Libere pelo menos um dia da semana para o envio automático.');
+  if (isAdministrator && enabled && (!recipients.length || !process.env.CRON_SECRET)) throw bad('Para ativar os avisos, informe destinatários e configure CRON_SECRET no Vercel.');
+  if (isAdministrator && enabled) {
     const { rows: [gmail] } = await pool.query('SELECT user_id FROM google_gmail_user_connections WHERE user_id=$1', [req.user.id]);
     if (!gmail) throw bad('Conecte seu Gmail antes de ativar os avisos automáticos.');
   }
@@ -351,7 +360,7 @@ for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api
      recipients=EXCLUDED.recipients,subject=EXCLUDED.subject,intro=EXCLUDED.intro,days_before=EXCLUDED.days_before,
      frequency=EXCLUDED.frequency,send_time=EXCLUDED.send_time,disabled_days=EXCLUDED.disabled_days,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
      RETURNING enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,to_char(send_time,'HH24:MI') AS "sendTime",disabled_days AS "disabledDays",updated_at AS "updatedAt"`,
-    [enabled, recipients, subject, intro, daysBefore, frequency, sendTime, disabledDays, req.user.id],
+    [enabled, recipients, subject, intro, daysBefore, frequency, sendTime, disabledDays, updatedByUserId],
   );
   res.json(saved);
 }));
