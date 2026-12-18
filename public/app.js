@@ -1880,7 +1880,7 @@ function notificationDayMarkersMarkup(disabledDays = [0, 6]) {
   const blocked = Array.isArray(disabledDays) ? disabledDays.map(Number) : [0, 6];
   return days.map((day) => {
     const isBlocked = blocked.includes(day.value);
-    return `<button class="notification-day-marker${isBlocked ? ' blocked' : ''}" type="button" data-action="toggle-notification-day" data-day="${day.value}" aria-pressed="${isBlocked}" aria-label="${day.name}: ${isBlocked ? 'sem envio' : 'envio permitido'}" title="${day.name}"><span>${day.short}</span><small>${isBlocked ? 'Pausado' : 'Ativo'}</small></button>`;
+    return `<button class="notification-day-marker${isBlocked ? ' blocked' : ''}" type="button" data-action="toggle-notification-day" data-day="${day.value}" aria-pressed="${isBlocked}" aria-label="${day.name}: ${isBlocked ? 'sem envio' : 'envio permitido'}" title="${day.name}"><span>${day.short}</span><small>${isBlocked ? 'Sem envio' : 'Envia'}</small></button>`;
   }).join('');
 }
 
@@ -2593,7 +2593,7 @@ document.addEventListener('click', (event) => {
     button.classList.toggle('blocked', isBlocked);
     const dayName = { 0: 'Domingo', 1: 'Segunda-feira', 2: 'Terça-feira', 3: 'Quarta-feira', 4: 'Quinta-feira', 5: 'Sexta-feira', 6: 'Sábado' }[button.dataset.day];
     button.setAttribute('aria-label', `${dayName}: ${isBlocked ? 'sem envio' : 'envio permitido'}`);
-    button.querySelector('small').textContent = isBlocked ? 'Pausado' : 'Ativo';
+    button.querySelector('small').textContent = isBlocked ? 'Sem envio' : 'Envia';
   }
   else if (action === 'logout-other-sessions') endOtherSessions();
   else if (action === 'email-preview') { drawer = { type: 'email-preview' }; renderDrawer(); }
@@ -3168,7 +3168,7 @@ async function loadNotificationsSettings() {
       const isBlocked = disabledDays.includes(Number(marker.dataset.day));
       marker.setAttribute('aria-pressed', String(isBlocked));
       marker.classList.toggle('blocked', isBlocked);
-      marker.querySelector('small').textContent = isBlocked ? 'Pausado' : 'Ativo';
+      marker.querySelector('small').textContent = isBlocked ? 'Sem envio' : 'Envia';
     });
     form.elements.enabled.checked = Boolean(data.notifications.enabled);
     const button = form.querySelector('[type="submit"]');
