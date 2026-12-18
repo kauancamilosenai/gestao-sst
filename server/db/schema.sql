@@ -179,11 +179,41 @@ CREATE TABLE IF NOT EXISTS email_notification_runs (
   started_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz
 );
-ALTER TABLE email_notification_settings DROP CONSTRAINT IF EXISTS email_notification_settings_days_before_check;
-ALTER TABLE email_notification_settings ADD CONSTRAINT email_notification_settings_days_before_check CHECK (days_before IN (7, 14, 30, 60, 90));
-ALTER TABLE email_notification_settings DROP CONSTRAINT IF EXISTS email_notification_settings_frequency_check;
-UPDATE email_notification_settings SET frequency='weekly' WHERE frequency='biweekly';
-ALTER TABLE email_notification_settings ADD CONSTRAINT email_notification_settings_frequency_check CHECK (frequency IN ('daily', 'weekly'));
+DO $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(4182, hashtext('email_notification_settings_constraints'));
+
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid='email_notification_settings'::regclass
+      AND conname='email_notification_settings_days_before_check'
+      AND (position('7' in pg_get_constraintdef(oid))=0 OR position('14' in pg_get_constraintdef(oid))=0)
+  ) THEN
+    ALTER TABLE email_notification_settings DROP CONSTRAINT email_notification_settings_days_before_check;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid='email_notification_settings'::regclass AND conname='email_notification_settings_days_before_check'
+  ) THEN
+    ALTER TABLE email_notification_settings ADD CONSTRAINT email_notification_settings_days_before_check CHECK (days_before IN (7, 14, 30, 60, 90));
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid='email_notification_settings'::regclass
+      AND conname='email_notification_settings_frequency_check'
+      AND (position('daily' in pg_get_constraintdef(oid))=0 OR position('weekly' in pg_get_constraintdef(oid))=0 OR position('biweekly' in pg_get_constraintdef(oid))>0)
+  ) THEN
+    ALTER TABLE email_notification_settings DROP CONSTRAINT email_notification_settings_frequency_check;
+  END IF;
+  UPDATE email_notification_settings SET frequency='weekly' WHERE frequency='biweekly';
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid='email_notification_settings'::regclass AND conname='email_notification_settings_frequency_check'
+  ) THEN
+    ALTER TABLE email_notification_settings ADD CONSTRAINT email_notification_settings_frequency_check CHECK (frequency IN ('daily', 'weekly'));
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
   contractor_folder_id text PRIMARY KEY,
