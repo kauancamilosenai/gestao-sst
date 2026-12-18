@@ -668,7 +668,7 @@ function showToast(message) {
 function render() {
   if (page === 'drive-company-config' && !canManageRecords) page = 'drive-company-detail';
   if (page === 'drive-work-config' && !canManageRecords) page = 'drive-work-detail';
-  const activeSection = page === 'gmail-settings' ? 'settings' : page === 'company-detail' || page === 'drive-company-config' || (page === 'drive-company-detail' && driveCompanyView.returnPage !== 'employees') ? 'companies' : page === 'drive-work-detail' || page === 'drive-work-config' ? 'works' : page === 'employee-detail' || (page === 'drive-company-detail' && driveCompanyView.returnPage === 'employees') ? 'employees' : page;
+  const activeSection = page === 'gmail-settings' ? 'settings' : page === 'company-detail' || page === 'drive-company-config' || (page === 'drive-company-detail' && driveCompanyView.returnPage !== 'employees') ? 'companies' : page === 'drive-work-detail' || page === 'drive-work-config' ? 'works' : page === 'employee-detail' || (page === 'drive-company-detail' && driveCompanyView.returnPage === 'employees') ? 'employees' : page === 'technical-create' ? 'technical' : page;
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.page === activeSection));
   document.querySelector('#nav-company-count').textContent = remoteDataLoaded ? companiesForTable().filter((company) => !companyIgnored(company) && companyListStatus(company) === 'active').length : '…';
   document.querySelector('#nav-work-count').textContent = driveWorksLoaded ? (driveWorksDirectory.folders || []).filter((work) => !(driveWorksDirectory.ignoredFolderIds || []).includes(work.id)).length : '…';
@@ -685,9 +685,10 @@ function render() {
   document.querySelector('#breadcrumb-current').textContent = page === 'drive-work-detail' || page === 'drive-work-config' ? `Obras / ${driveWorkView.workName}${page === 'drive-work-config' ? ' / Configurar' : driveWorkView.folderId !== driveWorkView.workRootId ? ` / ${[...driveWorkView.folderTrail.map((item) => item.name), driveWorkView.folderName].filter(Boolean).join(' / ')}` : ''}` : companyDetail ? `Empreiteiras / ${companyDetail.name}`
     : page === 'drive-company-detail' ? `${driveCompanyView.returnPage === 'employees' ? 'Colaboradores' : 'Empreiteiras'} / ${driveCompanyView.companyName}${driveCompanyView.driveEmployee ? ` / ${driveCompanyView.driveEmployee.name}` : ''}`
       : page === 'drive-company-config' ? `Empreiteiras / ${driveCompanyView.companyName} / Configurar`
+      : page === 'technical-create' ? 'Área Técnica / Novo relatório'
       : employeeDetail ? `Colaboradores / ${employeeDetail.fullName}` : sectionName;
   document.querySelector('#page-title').textContent = page === 'drive-work-detail' ? driveWorkView.workName : page === 'drive-work-config' ? 'Configurar Obra' : page === 'drive-company-config' ? 'Configurar Empreiteira' : companyDetail?.name || (page === 'drive-company-detail' ? (driveCompanyView.driveEmployee?.name || driveCompanyView.companyName) : '') || employeeDetail?.fullName
-    || (page === 'home' ? 'Bom dia, equipe' : sectionName);
+    || (page === 'home' ? 'Bom dia, equipe' : page === 'technical-create' ? 'Novo relatório' : sectionName);
   main.innerHTML = page === 'home' ? renderDashboard()
     : page === 'companies' ? renderCompanies()
     : page === 'works' ? renderWorks()
@@ -696,6 +697,7 @@ function render() {
     : page === 'employees' ? renderEmployees()
     : page === 'gmail-settings' ? renderGmailSettingsPage()
     : page === 'technical' ? renderTechnicalArea()
+    : page === 'technical-create' ? renderInspectionReportForm()
     : page === 'settings' ? renderSystemSettings()
     : page === 'company-detail' ? renderCompanyPage(companyDetail)
     : page === 'drive-company-detail' ? renderDriveCompanyPage()
@@ -708,7 +710,7 @@ function render() {
   if (page === 'settings') loadSettingsData();
   if (page === 'gmail-settings') refreshManualSummaryButton();
   if (page === 'technical' && !inspectionReportsLoaded && !inspectionReportsLoading && !inspectionReportsError) void loadInspectionReports();
-  if ((page === 'works' || page === 'technical') && !driveWorksLoaded && !driveWorksLoading && !driveWorksError) void loadDriveWorks();
+  if ((page === 'works' || page === 'technical' || page === 'technical-create') && !driveWorksLoaded && !driveWorksLoading && !driveWorksError) void loadDriveWorks();
   if (page === 'companies' || page === 'employees') void preloadBackgroundData();
 }
 
@@ -1793,7 +1795,7 @@ async function loadDriveWorks() {
     driveWorksError = error.message || 'Falha ao consultar as obras no Drive.';
   } finally {
     driveWorksLoading = false;
-    if (page === 'works' || page === 'technical') render();
+    if (page === 'works' || page === 'technical' || page === 'technical-create') render();
   }
 }
 
@@ -1816,7 +1818,22 @@ function updateInspectionSubworkField(workFolderId) {
   field.innerHTML = `<label class="field">Qual obra será inspecionada?<select name="subWorkIndex" required><option value="">${configured.length ? 'Selecione a obra correta' : 'Nenhuma obra interna configurada'}</option>${configured.map((work) => `<option value="${work.index}">Obra ${work.index} · ${escapeHtml(work.name)}</option>`).join('')}</select><small>${configured.length ? `Esta pasta contém ${count} obras. Selecione a correspondente à inspeção.` : 'Um administrador ou gestor precisa configurar as pastas internas desta obra.'}</small></label>`;
 }
 
+function renderInspectionReportsContent() {
+  const reportsContent = inspectionReportsLoading
+    ? '<div class="no-data"><strong>Carregando relatórios…</strong></div>'
+    : inspectionReportsError
+      ? `<div class="no-data"><strong>Não foi possível carregar os relatórios</strong><small>${escapeHtml(inspectionReportsError)}</small><button class="button button-light" type="button" data-action="reload-inspection-reports">Tentar novamente</button></div>`
+      : inspectionReports.length
+        ? `<div class="inspection-report-list">${inspectionReports.map((report) => `<article class="inspection-report-card"><div class="inspection-report-top"><div><span class="eyebrow">${formatDate(report.inspectedOn)} · Início ${escapeHtml(report.startTime)}</span><h3>${escapeHtml(report.title)}</h3></div><span class="pill active">Registrado</span></div><div class="inspection-report-meta"><span><small>OBRA</small><strong>${escapeHtml(report.workName)}</strong></span>${report.subWorkName ? `<span><small>OBRA / FRENTE</small><strong>${escapeHtml(report.subWorkName)}</strong></span>` : ''}${report.location ? `<span><small>TORRE / BLOCO / LOCAL</small><strong>${escapeHtml(report.location)}</strong></span>` : ''}${report.contractorName ? `<span><small>EMPREITEIRA (RELATÓRIO ANTERIOR)</small><strong>${escapeHtml(report.contractorName)}</strong></span>` : ''}<span><small>RESPONSÁVEL</small><strong>${escapeHtml(report.responsibleName)}</strong></span></div><p>${escapeHtml(report.description)}</p>${report.observations ? `<div class="inspection-observations"><strong>Observações</strong><p>${escapeHtml(report.observations)}</p></div>` : ''}</article>`).join('')}</div>`
+        : '<div class="no-data"><strong>Nenhum relatório cadastrado</strong><small>Clique em “Adicionar relatório” para começar.</small></div>';
+  return reportsContent;
+}
+
 function renderTechnicalArea() {
+  return '<div class="technical-page"><section class="surface record-section inspection-history-section"><div class="section-heading"><div><h2>Relatórios registrados</h2><p>' + inspectionReports.length + ' relatório(s) no histórico.</p></div><div class="section-heading-actions"><button class="button button-light" type="button" data-action="reload-inspection-reports">Atualizar</button><button class="button button-primary" type="button" data-page="technical-create">＋ Adicionar relatório</button></div></div>' + renderInspectionReportsContent() + '</section></div>';
+}
+
+function renderInspectionReportForm() {
   const localTime = new Date().toTimeString().slice(0, 5);
   const activeWorks = [...(driveWorksDirectory.folders || [])].sort((a, b) => new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' }).compare(a.name || '', b.name || ''));
   const worksHelp = driveWorksError
@@ -1827,15 +1844,9 @@ function renderTechnicalArea() {
   const workOptions = driveWorksError || !driveWorksLoaded || !activeWorks.length
     ? `<option value="">${driveWorksError ? 'Falha ao carregar as obras' : driveWorksLoading || !driveWorksLoaded ? 'Carregando obras…' : 'Nenhuma obra ligada encontrada'}</option>`
     : `<option value="">Selecione a obra</option>${activeWorks.map((work) => `<option value="${escapeHtml(work.id)}">${escapeHtml(work.name)}</option>`).join('')}`;
-  const reportsContent = inspectionReportsLoading
-    ? '<div class="no-data"><strong>Carregando relatórios…</strong></div>'
-    : inspectionReportsError
-      ? `<div class="no-data"><strong>Não foi possível carregar os relatórios</strong><small>${escapeHtml(inspectionReportsError)}</small><button class="button button-light" type="button" data-action="reload-inspection-reports">Tentar novamente</button></div>`
-      : inspectionReports.length
-        ? `<div class="inspection-report-list">${inspectionReports.map((report) => `<article class="inspection-report-card"><div class="inspection-report-top"><div><span class="eyebrow">${formatDate(report.inspectedOn)} · Início ${escapeHtml(report.startTime)}</span><h3>${escapeHtml(report.title)}</h3></div><span class="pill active">Registrado</span></div><div class="inspection-report-meta"><span><small>OBRA</small><strong>${escapeHtml(report.workName)}</strong></span>${report.subWorkName ? `<span><small>OBRA / FRENTE</small><strong>${escapeHtml(report.subWorkName)}</strong></span>` : ''}${report.location ? `<span><small>TORRE / BLOCO / LOCAL</small><strong>${escapeHtml(report.location)}</strong></span>` : ''}${report.contractorName ? `<span><small>EMPREITEIRA (RELATÓRIO ANTERIOR)</small><strong>${escapeHtml(report.contractorName)}</strong></span>` : ''}<span><small>RESPONSÁVEL</small><strong>${escapeHtml(report.responsibleName)}</strong></span></div><p>${escapeHtml(report.description)}</p>${report.observations ? `<div class="inspection-observations"><strong>Observações</strong><p>${escapeHtml(report.observations)}</p></div>` : ''}</article>`).join('')}</div>`
-        : '<div class="no-data"><strong>Nenhum relatório cadastrado</strong><small>Use o formulário para registrar a primeira inspeção.</small></div>';
-  return `<div class="technical-page"><div class="page-lead"><p>Ferramentas de apoio técnico para a rotina da equipe.</p><span class="pill active">Módulo inicial</span></div><section class="surface technical-intro"><span class="settings-card-icon">🛠️</span><div><span class="eyebrow">ÁREA TÉCNICA</span><h2>Relatórios de inspeção</h2><p>Registre inspeções e consulte o histórico da equipe. As informações ficam salvas no sistema.</p></div></section><div class="technical-grid"><section class="surface record-section inspection-create-section"><div class="section-heading"><div><h2>Novo relatório</h2><p>Registre os dados principais da inspeção.</p></div></div><form class="inspection-form" data-form="inspection-report"><label class="field">Título do relatório<input name="title" maxlength="160" required placeholder="Ex.: Inspeção de segurança semanal"></label><label class="field">Técnico responsável pela inspeção<input name="responsibleName" maxlength="160" value="${escapeHtml(loggedInUser?.fullName || '')}" required placeholder="Nome do técnico responsável"></label><label class="field">Obra<select name="workFolderId" data-inspection-work required ${driveWorksLoading || !driveWorksLoaded || !activeWorks.length ? 'disabled' : ''}>${workOptions}</select><small>${worksHelp}</small></label><div class="inspection-subwork-field" data-inspection-subwork-field hidden></div><label class="field">Torre / Bloco / Local<input name="location" maxlength="200" placeholder="Descrição do local inspecionado"><small>Opcional</small></label><label class="field">Data da inspeção<input name="inspectedOn" type="date" value="${todayISO()}" required></label><label class="field">Horário de início<input name="startTime" type="time" value="${localTime}" required></label><label class="field">Descrição da inspeção<textarea name="description" maxlength="10000" rows="4" required placeholder="Descreva o que foi inspecionado e o resultado geral"></textarea></label><label class="field">Observações e ações necessárias <small>opcional</small><textarea name="observations" maxlength="10000" rows="3" placeholder="Registre pendências, responsáveis ou prazos"></textarea></label><button class="button button-primary" type="submit" ${driveWorksLoading || !driveWorksLoaded || !activeWorks.length ? 'disabled' : ''}>Iniciar Inspeção</button></form></section><section class="surface record-section inspection-history-section"><div class="section-heading"><div><h2>Relatórios registrados</h2><p>${inspectionReports.length} relatório(s) no histórico.</p></div><button class="button button-light" type="button" data-action="reload-inspection-reports">Atualizar</button></div>${reportsContent}</section></div></div>`;
+  return `<div class="technical-page"><div class="page-lead"><p>Preencha os dados principais da inspeção.</p><button class="button button-light" type="button" data-page="technical">← Voltar para relatórios</button></div><section class="surface record-section inspection-create-section"><div class="section-heading"><div><h2>Novo relatório</h2><p>Registre os dados principais da inspeção.</p></div></div><form class="inspection-form" data-form="inspection-report"><label class="field">Título do relatório<input name="title" maxlength="160" required placeholder="Ex.: Inspeção de segurança semanal"></label><label class="field">Técnico responsável pela inspeção<input name="responsibleName" maxlength="160" value="${escapeHtml(loggedInUser?.fullName || '')}" required placeholder="Nome do técnico responsável"></label><label class="field">Obra<select name="workFolderId" data-inspection-work required ${driveWorksLoading || !driveWorksLoaded || !activeWorks.length ? 'disabled' : ''}>${workOptions}</select><small>${worksHelp}</small></label><div class="inspection-subwork-field" data-inspection-subwork-field hidden></div><label class="field">Torre / Bloco / Local<input name="location" maxlength="200" placeholder="Descrição do local inspecionado"><small>Opcional</small></label><label class="field">Data da inspeção<input name="inspectedOn" type="date" value="${todayISO()}" required></label><label class="field">Horário de início<input name="startTime" type="time" value="${localTime}" required></label><label class="field">Descrição da inspeção<textarea name="description" maxlength="10000" rows="4" required placeholder="Descreva o que foi inspecionado e o resultado geral"></textarea></label><label class="field">Observações e ações necessárias <small>opcional</small><textarea name="observations" maxlength="10000" rows="3" placeholder="Registre pendências, responsáveis ou prazos"></textarea></label><button class="button button-primary" type="submit" ${driveWorksLoading || !driveWorksLoaded || !activeWorks.length ? 'disabled' : ''}>Iniciar Inspeção</button></form></section></div>`;
 }
+
 
 async function loadInspectionReports() {
   if (inspectionReportsLoading) return;
@@ -1862,6 +1873,7 @@ async function createInspectionReport(values, form) {
     const report = await apiRequest('/inspection-reports', { method: 'POST', body: values });
     inspectionReports = [report, ...inspectionReports].sort((a, b) => String(b.inspectedOn).localeCompare(String(a.inspectedOn)));
     inspectionReportsLoaded = true;
+    page = 'technical';
     render();
     showToast('Relatório de inspeção salvo.');
   } catch (error) {
