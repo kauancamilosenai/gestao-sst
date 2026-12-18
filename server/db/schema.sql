@@ -166,7 +166,7 @@ CREATE TABLE IF NOT EXISTS email_notification_settings (
   subject text NOT NULL DEFAULT 'Documentos próximos do vencimento',
   intro text NOT NULL DEFAULT 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.',
   days_before integer NOT NULL DEFAULT 60 CHECK (days_before IN (30, 60, 90)),
-  frequency text NOT NULL DEFAULT 'weekly' CHECK (frequency IN ('daily', 'weekly')),
+  frequency text NOT NULL DEFAULT 'weekly' CHECK (frequency IN ('daily', 'weekly', 'biweekly')),
   updated_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -179,6 +179,8 @@ CREATE TABLE IF NOT EXISTS email_notification_runs (
   started_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz
 );
+ALTER TABLE email_notification_settings DROP CONSTRAINT IF EXISTS email_notification_settings_frequency_check;
+ALTER TABLE email_notification_settings ADD CONSTRAINT email_notification_settings_frequency_check CHECK (frequency IN ('daily', 'weekly', 'biweekly'));
 
 CREATE TABLE IF NOT EXISTS google_drive_contractor_folders (
   contractor_folder_id text PRIMARY KEY,

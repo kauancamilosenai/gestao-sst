@@ -331,7 +331,7 @@ for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api
   const subject = String(req.body?.subject || '').trim();
   const intro = String(req.body?.intro || '').trim();
   const daysBefore = Number(req.body?.daysBefore);
-  const frequency = req.body?.frequency === 'daily' ? 'daily' : 'weekly';
+  const frequency = ['daily', 'weekly', 'biweekly'].includes(req.body?.frequency) ? req.body.frequency : 'weekly';
   const enabled = req.body?.enabled === true;
   if (!subject || subject.length > 180 || !intro || intro.length > 2000 || ![30, 60, 90].includes(daysBefore)) throw bad('Confira assunto, mensagem e antecedência do aviso.');
   if (enabled && (!recipients.length || !process.env.CRON_SECRET)) throw bad('Para ativar os avisos, informe destinatários e configure CRON_SECRET no Vercel.');
@@ -450,9 +450,8 @@ app.get('/api/notifications/cron', asyncRoute(async (req, res) => {
   const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,updated_by_user_id AS "updatedByUserId" FROM email_notification_settings WHERE id=true');
   if (!settings?.enabled) return res.json({ status: 'disabled' });
   const today = saoPauloToday();
-  const todayDay = new Date(`${today}T12:00:00Z`).getUTCDay();
-  if (settings.frequency === 'weekly' && todayDay !== 1) return res.json({ status: 'waiting-for-weekly-run' });
-  const periodKey = settings.frequency === 'weekly' ? `weekly:${today}` : `daily:${today}`;
+  const { periodKey, waiting } = notificationPeriodKey(today, settings.frequency);
+  if (waiting) return res.json({ status: waiting });
   const { rows: [claim] } = await pool.query(
     `INSERT INTO email_notification_runs(period_key,status) VALUES($1,'sending') ON CONFLICT(period_key) DO UPDATE
      SET status='sending',error=NULL,started_at=now(),finished_at=NULL
@@ -483,6 +482,19 @@ app.get('/api/notifications/cron', asyncRoute(async (req, res) => {
     throw error;
   }
 }));
+
+function notificationPeriodKey(today, frequency) {
+  if (frequency === 'daily') return { periodKey: `daily:${today}`, waiting: null };
+  const date = new Date(`${today}T12:00:00Z`);
+  const dayOfWeek = date.getUTCDay();
+  if (dayOfWeek !== 1) return { periodKey: null, waiting: 'waiting-for-weekly-run' };
+  const monday = new Date(date);
+  monday.setUTCDate(monday.getUTCDate());
+  const daysFromAnchor = Math.floor((monday.getTime() - Date.UTC(1970, 0, 5, 12)) / 86400000);
+  const weekIndex = Math.floor(daysFromAnchor / 7);
+  if (frequency === 'biweekly' && weekIndex % 2 !== 0) return { periodKey: null, waiting: 'waiting-for-biweekly-run' };
+  return { periodKey: `${frequency === 'biweekly' ? 'biweekly' : 'weekly'}:${today}`, waiting: null };
+}
 
 function addDaysIso(isoDate, days) {
   const date = new Date(`${isoDate}T12:00:00Z`);
