@@ -162,12 +162,14 @@ app.get('/api/inspection-reports', asyncRoute(async (_req, res) => {
 app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
   const title = String(req.body?.title || '').trim();
   const workFolderId = String(req.body?.workFolderId || '').trim();
+  const responsibleName = String(req.body?.responsibleName || '').trim();
   const location = String(req.body?.location || '').trim();
   const inspectedOn = String(req.body?.inspectedOn || '');
   const startTime = String(req.body?.startTime || '');
   const description = String(req.body?.description || '').trim();
   const observations = String(req.body?.observations || '').trim();
   if (!title || title.length > 160) throw bad('Informe um título de até 160 caracteres.');
+  if (!responsibleName || responsibleName.length > 160) throw bad('Informe o técnico responsável (até 160 caracteres).');
   if (!workFolderId || workFolderId.length > 300 || /[\r\n]/.test(workFolderId)) throw bad('Selecione uma obra ligada no Drive.');
   if (location.length > 200) throw bad('A descrição do local deve ter até 200 caracteres.');
   const parsedInspectionDate = new Date(`${inspectedOn}T12:00:00Z`);
@@ -186,8 +188,8 @@ app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
       VALUES($1,$2,$3,$4,$5,$6::time,$7,$8,$9,$10)
       RETURNING id,title,work_name AS "workName",work_folder_id AS "workFolderId",location,inspected_on AS "inspectedOn",
         to_char(start_time,'HH24:MI') AS "startTime",description,observations,responsible_name AS "responsibleName",created_at AS "createdAt"`,
-    [title, workName, workFolderId, location, inspectedOn, startTime, description, observations, req.user.full_name, req.user.id]);
-    await audit(client, req.user, 'inspection_report', report.id, 'created', { title, workName, workFolderId, location, inspectedOn, startTime });
+    [title, workName, workFolderId, location, inspectedOn, startTime, description, observations, responsibleName, req.user.id]);
+    await audit(client, req.user, 'inspection_report', report.id, 'created', { title, workName, workFolderId, location, inspectedOn, startTime, responsibleName });
     return report;
   });
   res.status(201).json(row);
