@@ -833,12 +833,13 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
   app.get('/api/drive/works', asyncRoute(async (_req, res) => {
     const accessToken = await getAccessToken();
     const { worksRoot, folders, archiveRoot, archivedFolders } = await getWorksDirectory(accessToken);
-    const { rows: workConfigs } = await pool.query('SELECT work_folder_id,ignored,work_count FROM google_drive_work_folders');
+    const { rows: workConfigs } = await pool.query('SELECT work_folder_id,ignored,work_count,work_folders FROM google_drive_work_folders');
     const configByWork = new Map(workConfigs.map((row) => [row.work_folder_id, row]));
     const withDriveLinks = (items) => items.map((folder) => ({
       ...folder,
       ignored: Boolean(configByWork.get(folder.id)?.ignored),
       workCount: Number(configByWork.get(folder.id)?.work_count) || 1,
+      workFolders: configByWork.get(folder.id)?.work_folders || [],
       webViewLink: folder.webViewLink || `https://drive.google.com/drive/folders/${encodeURIComponent(folder.id)}`,
     }));
     res.set('Cache-Control', 'no-store');
@@ -859,25 +860,53 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     if (type === 'work-count' && (!Number.isInteger(workCount) || workCount < 1 || workCount > 4)) {
       throw Object.assign(new Error('A quantidade de obras deve ser de 1 a 4.'), { status: 400, expose: true });
     }
-    if (!['ignore', 'work-count'].includes(type)) throw Object.assign(new Error('Configuração de obra inválida.'), { status: 400, expose: true });
+    if (type === 'work-folder') {
+      const workIndex = Number(req.body?.workIndex);
+      if (!Number.isInteger(workIndex) || workIndex < 1 || workIndex > 4) throw Object.assign(new Error('Selecione uma obra entre 1 e 4.'), { status: 400, expose: true });
+    }
+    if (!['ignore', 'work-count', 'work-folder'].includes(type)) throw Object.assign(new Error('Configuração de obra inválida.'), { status: 400, expose: true });
     const directory = await getWorksDirectory(await getAccessToken());
     const knownWork = [...directory.folders, ...directory.archivedFolders].some((folder) => folder.id === workFolderId);
     if (!knownWork) throw Object.assign(new Error('Obra inválida para configuração.'), { status: 403, expose: true });
-    const { rows: [work] } = type === 'ignore'
-      ? await pool.query(
+    let work;
+    if (type === 'ignore') {
+      ({ rows: [work] } = await pool.query(
         `INSERT INTO google_drive_work_folders(work_folder_id,ignored,updated_by_user_id,updated_at)
          VALUES($1,$2,$3,now()) ON CONFLICT(work_folder_id) DO UPDATE SET
          ignored=EXCLUDED.ignored,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
-         RETURNING work_folder_id AS "workFolderId",ignored,work_count AS "workCount"`,
+         RETURNING work_folder_id AS "workFolderId",ignored,work_count AS "workCount",work_folders AS "workFolders"`,
         [workFolderId, req.body.ignored, req.user.id],
-      )
-      : await pool.query(
+      ));
+    } else if (type === 'work-count') {
+      ({ rows: [work] } = await pool.query(
         `INSERT INTO google_drive_work_folders(work_folder_id,work_count,updated_by_user_id,updated_at)
          VALUES($1,$2,$3,now()) ON CONFLICT(work_folder_id) DO UPDATE SET
          work_count=EXCLUDED.work_count,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
-         RETURNING work_folder_id AS "workFolderId",ignored,work_count AS "workCount"`,
+         RETURNING work_folder_id AS "workFolderId",ignored,work_count AS "workCount",work_folders AS "workFolders"`,
         [workFolderId, workCount, req.user.id],
+      ));
+    } else {
+      const workIndex = Number(req.body.workIndex);
+      const folderId = String(req.body.folderId || '');
+      const { rows: [current] } = await pool.query(
+        'SELECT work_count,work_folders FROM google_drive_work_folders WHERE work_folder_id=$1', [workFolderId],
       );
+      const currentCount = Number(current?.work_count) || 1;
+      if (workIndex > currentCount) throw Object.assign(new Error('Aumente a quantidade de obras antes de configurar esta pasta.'), { status: 400, expose: true });
+      if (req.body.folderId && (folderId.length > 300 || /[\r\n]/.test(folderId))) throw Object.assign(new Error('Pasta da obra inválida.'), { status: 400, expose: true });
+      const folder = folderId ? await assertDriveDescendant(await getAccessToken(), folderId, workFolderId) : null;
+      const existing = current?.work_folders || [];
+      const workFolders = existing.filter((item) => Number(item.index) !== workIndex);
+      if (folder) workFolders.push({ index: workIndex, folderId: folder.id, folderName: folder.name });
+      workFolders.sort((a, b) => Number(a.index) - Number(b.index));
+      ({ rows: [work] } = await pool.query(
+        `INSERT INTO google_drive_work_folders(work_folder_id,work_count,work_folders,updated_by_user_id,updated_at)
+         VALUES($1,$2,$3::jsonb,$4,now()) ON CONFLICT(work_folder_id) DO UPDATE SET
+         work_folders=EXCLUDED.work_folders,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+         RETURNING work_folder_id AS "workFolderId",ignored,work_count AS "workCount",work_folders AS "workFolders"`,
+        [workFolderId, currentCount, JSON.stringify(workFolders), req.user.id],
+      ));
+    }
     res.json(work);
   }));
 
