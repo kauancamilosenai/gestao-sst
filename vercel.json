@@ -7,6 +7,12 @@
       "maxDuration": 60
     }
   },
+  "rewrites": [
+    {
+      "source": "/api/notifications/cron",
+      "destination": "/api/auth/cron"
+    }
+  ],
   "schedules": {
     "notification-summary": {
       "path": "/api/notifications/cron",

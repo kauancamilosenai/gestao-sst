@@ -463,7 +463,7 @@ function saoPauloHour() {
   return new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23' }).format(new Date());
 }
 
-app.get('/api/notifications/cron', asyncRoute(async (req, res) => {
+const runNotificationCron = asyncRoute(async (req, res) => {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || req.get('authorization') !== `Bearer ${cronSecret}`) return res.sendStatus(401);
   const { rows: [settings] } = await pool.query(`SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,
@@ -503,7 +503,10 @@ app.get('/api/notifications/cron', asyncRoute(async (req, res) => {
     await pool.query("UPDATE email_notification_runs SET status='failed',error=$2,finished_at=now() WHERE period_key=$1", [periodKey, String(error.message || error).slice(0, 1000)]);
     throw error;
   }
-}));
+});
+
+app.get('/api/notifications/cron', runNotificationCron);
+app.get('/api/auth/cron', runNotificationCron);
 
 function notificationPeriodKey(today, frequency, disabledDays = [0, 6]) {
   const blockedDays = new Set((disabledDays || []).map(Number));
