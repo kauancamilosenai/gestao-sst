@@ -359,7 +359,7 @@ for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api
   const enabled = isAdministrator ? req.body?.enabled === true : Boolean(existingSettings?.enabled);
   const updatedByUserId = isAdministrator ? req.user.id : (existingSettings?.updatedByUserId || null);
   if (!subject || subject.length > 180 || !intro || intro.length > 2000 || (isAdministrator && ![7, 14, 30, 60, 90].includes(daysBefore))) throw bad('Confira assunto, mensagem e antecedência do aviso.');
-  if (isAdministrator && !/^(?:[01]\d|2[0-3]):00$/.test(sendTime)) throw bad('Escolha um horário entre 00:00 e 23:00. O envio é agendado em hora cheia.');
+  if (isAdministrator && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(sendTime)) throw bad('Escolha um horário válido entre 00:00 e 23:59.');
   if (isAdministrator && disabledDays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) throw bad('Selecione dias da semana válidos.');
   if (isAdministrator && enabled && disabledDays.length === 7) throw bad('Libere pelo menos um dia da semana para o envio automático.');
   if (isAdministrator && enabled && (!recipients.length || !process.env.CRON_SECRET)) throw bad('Para ativar os avisos, informe destinatários e configure CRON_SECRET no Vercel.');
@@ -472,8 +472,16 @@ function saoPauloToday() {
   return `${parts.find((part) => part.type === 'year').value}-${parts.find((part) => part.type === 'month').value}-${parts.find((part) => part.type === 'day').value}`;
 }
 
-function saoPauloHour() {
-  return new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23' }).format(new Date());
+function saoPauloClock() {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  return { hour: Number(parts.find((part) => part.type === 'hour').value), minute: Number(parts.find((part) => part.type === 'minute').value) };
+}
+
+function isNotificationTimeDue(sendTime) {
+  const [targetHour, targetMinute] = String(sendTime || '09:00').slice(0, 5).split(':').map(Number);
+  const current = saoPauloClock();
+  const elapsedMinutes = (current.hour * 60 + current.minute - (targetHour * 60 + targetMinute) + 1440) % 1440;
+  return elapsedMinutes < 10;
 }
 
 const runNotificationCron = asyncRoute(async (req, res) => {
@@ -482,8 +490,7 @@ const runNotificationCron = asyncRoute(async (req, res) => {
   const { rows: [settings] } = await pool.query(`SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,
     to_char(send_time,'HH24:MI') AS "sendTime",disabled_days AS "disabledDays",updated_by_user_id AS "updatedByUserId" FROM email_notification_settings WHERE id=true`);
   if (!settings?.enabled) return res.json({ status: 'disabled' });
-  const configuredHour = String(settings.sendTime || '09:00').slice(0, 2);
-  if (saoPauloHour() !== configuredHour) return res.json({ status: 'waiting-for-configured-time', sendTime: settings.sendTime || '09:00' });
+  if (!isNotificationTimeDue(settings.sendTime)) return res.json({ status: 'waiting-for-configured-time', sendTime: settings.sendTime || '09:00' });
   const today = saoPauloToday();
   const { periodKey, waiting } = notificationPeriodKey(today, settings.frequency, settings.disabledDays || [0, 6]);
   if (waiting) return res.json({ status: waiting });
@@ -509,7 +516,7 @@ const runNotificationCron = asyncRoute(async (req, res) => {
     const { rows: [driveConnection] } = await pool.query('SELECT id FROM google_drive_connection WHERE id=true');
     if (driveConnection) driveDocs = await findDriveDocumentsExpiring(today, upperBound);
     const allDocs = [...internalDocs, ...driveDocs].sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
-    if (allDocs.length) await sendGmailMessage(makeEmailRaw(settings, settings.recipients, allDocs), settings.updatedByUserId);
+    await sendGmailMessage(makeEmailRaw(settings, settings.recipients, allDocs), settings.updatedByUserId);
     await pool.query("UPDATE email_notification_runs SET status='sent',document_count=$2,finished_at=now() WHERE period_key=$1", [periodKey, allDocs.length]);
     res.json({ status: 'sent', documentCount: allDocs.length, recipientCount: settings.recipients.length, period: periodKey });
   } catch (error) {

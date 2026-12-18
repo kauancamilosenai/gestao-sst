@@ -17,7 +17,7 @@
     "notification-summary": {
       "path": "/api/notifications/cron",
       "requestMethod": "GET",
-      "schedule": "0 * * * *",
+      "schedule": "*/10 * * * *",
       "timezone": "America/Sao_Paulo"
     }
   }
