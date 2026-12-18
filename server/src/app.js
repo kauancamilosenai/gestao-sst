@@ -331,9 +331,9 @@ for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api
   const subject = String(req.body?.subject || '').trim();
   const intro = String(req.body?.intro || '').trim();
   const daysBefore = Number(req.body?.daysBefore);
-  const frequency = ['daily', 'weekly', 'biweekly'].includes(req.body?.frequency) ? req.body.frequency : 'weekly';
+  const frequency = req.body?.frequency === 'daily' ? 'daily' : 'weekly';
   const enabled = req.body?.enabled === true;
-  if (!subject || subject.length > 180 || !intro || intro.length > 2000 || ![30, 60, 90].includes(daysBefore)) throw bad('Confira assunto, mensagem e antecedência do aviso.');
+  if (!subject || subject.length > 180 || !intro || intro.length > 2000 || ![7, 14, 30, 60, 90].includes(daysBefore)) throw bad('Confira assunto, mensagem e antecedência do aviso.');
   if (enabled && (!recipients.length || !process.env.CRON_SECRET)) throw bad('Para ativar os avisos, informe destinatários e configure CRON_SECRET no Vercel.');
   if (enabled) {
     const { rows: [gmail] } = await pool.query('SELECT user_id FROM google_gmail_user_connections WHERE user_id=$1', [req.user.id]);
@@ -488,12 +488,7 @@ function notificationPeriodKey(today, frequency) {
   const date = new Date(`${today}T12:00:00Z`);
   const dayOfWeek = date.getUTCDay();
   if (dayOfWeek !== 1) return { periodKey: null, waiting: 'waiting-for-weekly-run' };
-  const monday = new Date(date);
-  monday.setUTCDate(monday.getUTCDate());
-  const daysFromAnchor = Math.floor((monday.getTime() - Date.UTC(1970, 0, 5, 12)) / 86400000);
-  const weekIndex = Math.floor(daysFromAnchor / 7);
-  if (frequency === 'biweekly' && weekIndex % 2 !== 0) return { periodKey: null, waiting: 'waiting-for-biweekly-run' };
-  return { periodKey: `${frequency === 'biweekly' ? 'biweekly' : 'weekly'}:${today}`, waiting: null };
+  return { periodKey: `weekly:${today}`, waiting: null };
 }
 
 function addDaysIso(isoDate, days) {
