@@ -317,9 +317,10 @@ app.get('/api/dashboard', asyncRoute(async (_req, res) => {
 }));
 
 for (const route of ['/api/notifications/settings', '/api/gmail/settings']) app.get(route, requireRole('admin'), asyncRoute(async (_req, res) => {
-  const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true');
+  const { rows: [settings] } = await pool.query(`SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,
+    to_char(send_time,'HH24:MI') AS "sendTime",updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true`);
   res.set('Cache-Control', 'no-store');
-  res.json(settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly' });
+  res.json(settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly', sendTime: '09:00' });
 }));
 
 for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api/gmail/status']) app.put(route, requireRole('admin'), asyncRoute(async (req, res) => {
@@ -332,20 +333,22 @@ for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api
   const intro = String(req.body?.intro || '').trim();
   const daysBefore = Number(req.body?.daysBefore);
   const frequency = req.body?.frequency === 'daily' ? 'daily' : 'weekly';
+  const sendTime = String(req.body?.sendTime || '09:00');
   const enabled = req.body?.enabled === true;
   if (!subject || subject.length > 180 || !intro || intro.length > 2000 || ![7, 14, 30, 60, 90].includes(daysBefore)) throw bad('Confira assunto, mensagem e antecedência do aviso.');
+  if (!/^(?:[01]\d|2[0-3]):00$/.test(sendTime)) throw bad('Escolha um horário entre 00:00 e 23:00. O envio é agendado em hora cheia.');
   if (enabled && (!recipients.length || !process.env.CRON_SECRET)) throw bad('Para ativar os avisos, informe destinatários e configure CRON_SECRET no Vercel.');
   if (enabled) {
     const { rows: [gmail] } = await pool.query('SELECT user_id FROM google_gmail_user_connections WHERE user_id=$1', [req.user.id]);
     if (!gmail) throw bad('Conecte seu Gmail antes de ativar os avisos automáticos.');
   }
   const { rows: [saved] } = await pool.query(
-    `INSERT INTO email_notification_settings(id,enabled,recipients,subject,intro,days_before,frequency,updated_by_user_id,updated_at)
-     VALUES(true,$1,$2,$3,$4,$5,$6,$7,now()) ON CONFLICT(id) DO UPDATE SET enabled=EXCLUDED.enabled,
+    `INSERT INTO email_notification_settings(id,enabled,recipients,subject,intro,days_before,frequency,send_time,updated_by_user_id,updated_at)
+     VALUES(true,$1,$2,$3,$4,$5,$6,$7::time,$8,now()) ON CONFLICT(id) DO UPDATE SET enabled=EXCLUDED.enabled,
      recipients=EXCLUDED.recipients,subject=EXCLUDED.subject,intro=EXCLUDED.intro,days_before=EXCLUDED.days_before,
-     frequency=EXCLUDED.frequency,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
-     RETURNING enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,updated_at AS "updatedAt"`,
-    [enabled, recipients, subject, intro, daysBefore, frequency, req.user.id],
+     frequency=EXCLUDED.frequency,send_time=EXCLUDED.send_time,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+     RETURNING enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,to_char(send_time,'HH24:MI') AS "sendTime",updated_at AS "updatedAt"`,
+    [enabled, recipients, subject, intro, daysBefore, frequency, sendTime, req.user.id],
   );
   res.json(saved);
 }));
@@ -444,11 +447,18 @@ function saoPauloToday() {
   return `${parts.find((part) => part.type === 'year').value}-${parts.find((part) => part.type === 'month').value}-${parts.find((part) => part.type === 'day').value}`;
 }
 
+function saoPauloHour() {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23' }).format(new Date());
+}
+
 app.get('/api/notifications/cron', asyncRoute(async (req, res) => {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || req.get('authorization') !== `Bearer ${cronSecret}`) return res.sendStatus(401);
-  const { rows: [settings] } = await pool.query('SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,updated_by_user_id AS "updatedByUserId" FROM email_notification_settings WHERE id=true');
+  const { rows: [settings] } = await pool.query(`SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,
+    to_char(send_time,'HH24:MI') AS "sendTime",updated_by_user_id AS "updatedByUserId" FROM email_notification_settings WHERE id=true`);
   if (!settings?.enabled) return res.json({ status: 'disabled' });
+  const configuredHour = String(settings.sendTime || '09:00').slice(0, 2);
+  if (saoPauloHour() !== configuredHour) return res.json({ status: 'waiting-for-configured-time', sendTime: settings.sendTime || '09:00' });
   const today = saoPauloToday();
   const { periodKey, waiting } = notificationPeriodKey(today, settings.frequency);
   if (waiting) return res.json({ status: waiting });

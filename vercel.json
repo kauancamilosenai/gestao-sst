@@ -7,7 +7,12 @@
       "maxDuration": 60
     }
   },
-  "crons": [
-    { "path": "/api/notifications/cron", "schedule": "0 12 * * *" }
-  ]
+  "schedules": {
+    "notification-summary": {
+      "path": "/api/notifications/cron",
+      "requestMethod": "GET",
+      "schedule": "0 * * * *",
+      "timezone": "America/Sao_Paulo"
+    }
+  }
 }

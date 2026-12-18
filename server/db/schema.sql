@@ -167,9 +167,11 @@ CREATE TABLE IF NOT EXISTS email_notification_settings (
   intro text NOT NULL DEFAULT 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.',
   days_before integer NOT NULL DEFAULT 60 CHECK (days_before IN (7, 14, 30, 60, 90)),
   frequency text NOT NULL DEFAULT 'weekly' CHECK (frequency IN ('daily', 'weekly')),
+  send_time time NOT NULL DEFAULT TIME '09:00',
   updated_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE email_notification_settings ADD COLUMN IF NOT EXISTS send_time time NOT NULL DEFAULT TIME '09:00';
 
 CREATE TABLE IF NOT EXISTS email_notification_runs (
   period_key text PRIMARY KEY,
