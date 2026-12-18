@@ -481,7 +481,7 @@ function isNotificationTimeDue(sendTime) {
   const [targetHour, targetMinute] = String(sendTime || '09:00').slice(0, 5).split(':').map(Number);
   const current = saoPauloClock();
   const elapsedMinutes = (current.hour * 60 + current.minute - (targetHour * 60 + targetMinute) + 1440) % 1440;
-  return elapsedMinutes < 10;
+  return elapsedMinutes < 30;
 }
 
 const runNotificationCron = asyncRoute(async (req, res) => {
