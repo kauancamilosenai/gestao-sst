@@ -206,6 +206,53 @@ app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
   res.status(201).json(row);
 }));
 
+app.patch('/api/inspection-reports/:id', asyncRoute(async (req, res) => {
+  const title = String(req.body?.title || '').trim();
+  const workFolderId = String(req.body?.workFolderId || '').trim();
+  const requestedSubWorkIndex = req.body?.subWorkIndex ? Number(req.body.subWorkIndex) : null;
+  const responsibleName = String(req.body?.responsibleName || '').trim();
+  const location = String(req.body?.location || '').trim();
+  const inspectedOn = String(req.body?.inspectedOn || '');
+  const startTime = String(req.body?.startTime || '');
+  const description = String(req.body?.description || '').trim();
+  const observations = String(req.body?.observations || '').trim();
+  if (!title || title.length > 160) throw bad('Informe um título de até 160 caracteres.');
+  if (!responsibleName || responsibleName.length > 160) throw bad('Informe o técnico responsável (até 160 caracteres).');
+  if (!workFolderId || workFolderId.length > 300 || /[\r\n]/.test(workFolderId)) throw bad('Selecione uma obra ligada no Drive.');
+  if (location.length > 200) throw bad('A descrição do local deve ter até 200 caracteres.');
+  const parsedInspectionDate = new Date(`${inspectedOn}T12:00:00Z`);
+  if (!isISODate(inspectedOn) || Number.isNaN(parsedInspectionDate.getTime()) || parsedInspectionDate.toISOString().slice(0, 10) !== inspectedOn) throw bad('Informe uma data de inspeção válida.');
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(startTime)) throw bad('Informe um horário de início válido.');
+  if (!description || description.length > 10000) throw bad('Descreva a inspeção (até 10.000 caracteres).');
+  if (observations.length > 10000) throw bad('As observações devem ter até 10.000 caracteres.');
+  const selectedWork = await findActiveDriveWork(workFolderId);
+  if (!selectedWork) throw bad('A obra selecionada não está entre as obras ligadas do Drive. Atualize a lista e tente novamente.');
+  const { rows: [workConfiguration] } = await pool.query(
+    'SELECT work_count AS "workCount",work_folders AS "workFolders" FROM google_drive_work_folders WHERE work_folder_id=$1', [workFolderId],
+  );
+  const workCount = Math.max(1, Number(workConfiguration?.workCount) || 1);
+  const subWorkIndex = workCount === 1 ? 1 : requestedSubWorkIndex;
+  if (!Number.isInteger(subWorkIndex) || subWorkIndex < 1 || subWorkIndex > workCount) throw bad('Selecione qual obra dentro da pasta será inspecionada.');
+  const selectedSubWork = (workConfiguration?.workFolders || []).find((item) => Number(item.index) === subWorkIndex);
+  if (!selectedSubWork?.folderId) throw bad(`A pasta da Obra ${subWorkIndex} ainda não foi configurada. Peça a um administrador ou gestor para configurar essa obra.`);
+  const subWorkName = String(selectedSubWork.folderName || `Obra ${subWorkIndex}`);
+  const subWorkFolderId = String(selectedSubWork.folderId);
+  const result = await withTransaction(async (client) => {
+    const { rows: [report] } = await client.query(`UPDATE inspection_reports SET
+      title=$2,work_name=$3,work_folder_id=$4,sub_work_name=$5,sub_work_folder_id=$6,location=$7,inspected_on=$8,start_time=$9::time,
+      description=$10,observations=$11,responsible_name=$12,updated_at=now()
+      WHERE id=$1
+      RETURNING id,title,work_name AS "workName",work_folder_id AS "workFolderId",sub_work_name AS "subWorkName",sub_work_folder_id AS "subWorkFolderId",location,inspected_on AS "inspectedOn",
+        to_char(start_time,'HH24:MI') AS "startTime",description,observations,responsible_name AS "responsibleName",created_at AS "createdAt"`,
+    [req.params.id, title, selectedWork.name, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, description, observations, responsibleName]);
+    if (!report) return null;
+    await audit(client, req.user, 'inspection_report', report.id, 'updated', { title, workName: selectedWork.name, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, responsibleName });
+    return report;
+  });
+  if (!result) return res.status(404).json({ error: 'Relatório de inspeção não encontrado.' });
+  res.json(result);
+}));
+
 app.delete('/api/employees/:id', requireRole('admin'), asyncRoute(async (req, res) => {
   const result = await withTransaction(async (client) => {
     const { rows: [employee] } = await client.query('SELECT id,full_name FROM employees WHERE id=$1 FOR UPDATE', [req.params.id]);
