@@ -1049,13 +1049,14 @@ function manualSummaryScanState() {
   return { ready: true, message: 'Varredura concluída. O resumo usará os destinatários e opções salvos.' };
 }
 
-function scannedDriveDocumentsForSummary() {
+function scannedDriveDocumentsForSummary(daysBefore = Number(data.notifications.daysBefore) || 60) {
   if (!driveConnected) return [];
-  const upperBound = addDays(todayISO(), Number(data.notifications.daysBefore) || 60);
+  const today = todayISO();
+  const upperBound = addDays(today, Number(daysBefore) || 60);
   return driveEmployeeDirectory.employees
     .filter((employee) => !employee.ignored && (employee.status === 'active' || employee.status === 'pj'))
     .flatMap((employee) => (driveEmployeeDirectory.validityByEmployee[employee.directoryKey]?.expiringDocuments || [])
-      .filter((document) => document.expiresOn <= upperBound)
+      .filter((document) => document.expiresOn >= today && document.expiresOn <= upperBound)
       .map((document) => ({
         company: employee.companyName || 'Empreiteira',
         work: employee.workName || 'Obra',
@@ -1456,14 +1457,18 @@ function renderEmployeePage(employee) {
   </div>`;
 }
 
-function getPendingDocuments() {
-  const upperBound = addDays(todayISO(), Number(data.notifications.daysBefore) || 60);
+function getPendingDocuments(daysBefore = Number(data.notifications.daysBefore) || 60) {
+  const today = todayISO();
+  const upperBound = addDays(today, Number(daysBefore) || 60);
   return data.documents.filter((document) => {
     const employee = employeeById(document.employeeId);
     const company = companyById(employee?.companyId);
-    if (!employee || employee.status !== 'active' || company?.status !== 'active' || companyIgnored(company) || document.expiresOn > upperBound) return false;
+    if (!employee || employee.status !== 'active' || company?.status !== 'active' || companyIgnored(company) || document.expiresOn < today || document.expiresOn > upperBound) return false;
     return !data.documents.some((newer) => newer.employeeId === document.employeeId && newer.type === document.type && newer.issueDate > document.issueDate);
-  }).sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
+  }).map((document) => {
+    const employee = employeeById(document.employeeId);
+    return { company: companyName(employee.companyId), work: employee.workName || '—', employee: employee.fullName, document: document.type, expiresOn: document.expiresOn };
+  });
 }
 
 function renderDrawer() {
@@ -1906,8 +1911,21 @@ function renderAccessibilityModal() {
 }
 
 function renderEmailPreview() {
-  const pending = getPendingDocuments();
-  return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box" role="dialog" aria-label="Prévia do e-mail"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PRÉVIA LOCAL</span><button class="close-button" data-action="close-overlay">×</button></div><h2>${escapeHtml(data.notifications.subject)}</h2><p>Para: ${escapeHtml(data.notifications.recipients || 'destinatários não configurados')}</p></div><div class="drawer-body"><p style="font-size:10px;color:#59675d;line-height:1.6">${escapeHtml(data.notifications.intro)}</p><p style="font-size:9px;color:#88938b">${pending.length} documento(s) precisam de acompanhamento.</p><div class="table-wrap surface"><table><thead><tr><th>EMPREITEIRA</th><th>COLABORADOR</th><th>DOCUMENTO</th><th>VENCIMENTO</th></tr></thead><tbody>${pending.map((document) => { const employee = employeeById(document.employeeId); return `<tr><td>${escapeHtml(companyName(employee.companyId))}</td><td>${escapeHtml(employee.fullName)}</td><td>${escapeHtml(document.type)}</td><td>${formatDate(document.expiresOn)}</td></tr>`; }).join('') || '<tr><td colspan="4">Sem documentos pendentes.</td></tr>'}</tbody></table></div><p class="settings-note">Prévia demonstrativa. Não foi enviado nenhum e-mail.</p></div></div></section>`;
+  const form = document.querySelector('[data-form="notifications"]');
+  const daysBefore = Number(form?.elements.daysBefore?.value || data.notifications.daysBefore) || 60;
+  const subject = form?.elements.subject?.value.trim() || data.notifications.subject;
+  const intro = form?.elements.intro?.value.trim() || data.notifications.intro;
+  const recipients = form
+    ? [...form.querySelectorAll('[name="recipient"]')].map((input) => input.value.trim()).filter(Boolean)
+    : (Array.isArray(data.notifications.recipients) ? data.notifications.recipients : String(data.notifications.recipients || '').split(/[;,\s]+/).filter(Boolean));
+  const internalDocuments = getPendingDocuments(daysBefore).map((document) => ({ ...document }));
+  const driveDocuments = scannedDriveDocumentsForSummary(daysBefore);
+  const pending = [...internalDocuments, ...driveDocuments].sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
+  const scanState = manualSummaryScanState();
+  const scanNotice = driveConnected && !scanState.ready
+    ? `<p class="email-preview-scan-note">${escapeHtml(scanState.message)}${driveEmployeeDirectory.validityLoading || driveEmployeeDirectory.loading ? ' Os documentos do Drive podem ainda não aparecer nesta prévia.' : ''}</p>`
+    : '';
+  return `<div class="scrim" data-action="close-overlay"></div><section class="modal-surface"><div class="modal-box email-preview-modal" role="dialog" aria-label="Prévia do e-mail"><div class="drawer-head"><div class="drawer-head-top"><span class="eyebrow">PRÉVIA DO E-MAIL</span><button class="close-button" data-action="close-overlay">×</button></div><h2>${escapeHtml(subject)}</h2><p>Para: ${escapeHtml(recipients.join(', ') || 'destinatários não configurados')}</p></div><div class="drawer-body"><p class="email-preview-intro">${escapeHtml(intro).replaceAll('\n', '<br>')}</p><p class="email-preview-count">${pending.length} documento(s) precisam de acompanhamento nos próximos ${daysBefore} dias.</p>${scanNotice}<div class="table-wrap surface email-preview-table"><table><thead><tr><th>COLABORADOR</th><th>EMPREITEIRA</th><th>OBRA</th><th>DOCUMENTO</th><th>VENCIMENTO</th></tr></thead><tbody>${pending.map((document) => `<tr><td>${escapeHtml(document.employee)}</td><td>${escapeHtml(document.company)}</td><td>${escapeHtml(document.work || '—')}</td><td>${escapeHtml(document.document)}</td><td>${formatDate(document.expiresOn)}</td></tr>`).join('') || '<tr><td colspan="5">Sem documentos pendentes no período.</td></tr>'}</tbody></table></div><p class="settings-note">Prévia demonstrativa do conteúdo; nenhum e-mail foi enviado.</p></div></div></section>`;
 }
 
 function renderDriveInfo() {
