@@ -885,7 +885,7 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
          RETURNING work_folder_id AS "workFolderId",ignored,work_count AS "workCount",work_folders AS "workFolders"`,
         [workFolderId, workCount, req.user.id],
       ));
-    } else {
+    } else if (type === 'work-folder') {
       const workIndex = Number(req.body.workIndex);
       const folderId = String(req.body.folderId || '');
       const { rows: [current] } = await pool.query(
