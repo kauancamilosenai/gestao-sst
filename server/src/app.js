@@ -318,9 +318,9 @@ app.get('/api/dashboard', asyncRoute(async (_req, res) => {
 
 for (const route of ['/api/notifications/settings', '/api/gmail/settings']) app.get(route, requireRole('admin'), asyncRoute(async (_req, res) => {
   const { rows: [settings] } = await pool.query(`SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,
-    to_char(send_time,'HH24:MI') AS "sendTime",updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true`);
+    to_char(send_time,'HH24:MI') AS "sendTime",disabled_days AS "disabledDays",updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true`);
   res.set('Cache-Control', 'no-store');
-  res.json(settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly', sendTime: '09:00' });
+  res.json(settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly', sendTime: '09:00', disabledDays: [0, 6] });
 }));
 
 for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api/gmail/status']) app.put(route, requireRole('admin'), asyncRoute(async (req, res) => {
@@ -334,21 +334,24 @@ for (const route of ['/api/notifications/settings', '/api/gmail/settings', '/api
   const daysBefore = Number(req.body?.daysBefore);
   const frequency = req.body?.frequency === 'daily' ? 'daily' : 'weekly';
   const sendTime = String(req.body?.sendTime || '09:00');
+  const disabledDays = [...new Set((Array.isArray(req.body?.disabledDays) ? req.body.disabledDays : [0, 6]).map(Number))].sort((a, b) => a - b);
   const enabled = req.body?.enabled === true;
   if (!subject || subject.length > 180 || !intro || intro.length > 2000 || ![7, 14, 30, 60, 90].includes(daysBefore)) throw bad('Confira assunto, mensagem e antecedência do aviso.');
   if (!/^(?:[01]\d|2[0-3]):00$/.test(sendTime)) throw bad('Escolha um horário entre 00:00 e 23:00. O envio é agendado em hora cheia.');
+  if (disabledDays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) throw bad('Selecione dias da semana válidos.');
+  if (enabled && disabledDays.length === 7) throw bad('Libere pelo menos um dia da semana para o envio automático.');
   if (enabled && (!recipients.length || !process.env.CRON_SECRET)) throw bad('Para ativar os avisos, informe destinatários e configure CRON_SECRET no Vercel.');
   if (enabled) {
     const { rows: [gmail] } = await pool.query('SELECT user_id FROM google_gmail_user_connections WHERE user_id=$1', [req.user.id]);
     if (!gmail) throw bad('Conecte seu Gmail antes de ativar os avisos automáticos.');
   }
   const { rows: [saved] } = await pool.query(
-    `INSERT INTO email_notification_settings(id,enabled,recipients,subject,intro,days_before,frequency,send_time,updated_by_user_id,updated_at)
-     VALUES(true,$1,$2,$3,$4,$5,$6,$7::time,$8,now()) ON CONFLICT(id) DO UPDATE SET enabled=EXCLUDED.enabled,
+    `INSERT INTO email_notification_settings(id,enabled,recipients,subject,intro,days_before,frequency,send_time,disabled_days,updated_by_user_id,updated_at)
+     VALUES(true,$1,$2,$3,$4,$5,$6,$7::time,$8::smallint[],$9,now()) ON CONFLICT(id) DO UPDATE SET enabled=EXCLUDED.enabled,
      recipients=EXCLUDED.recipients,subject=EXCLUDED.subject,intro=EXCLUDED.intro,days_before=EXCLUDED.days_before,
-     frequency=EXCLUDED.frequency,send_time=EXCLUDED.send_time,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
-     RETURNING enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,to_char(send_time,'HH24:MI') AS "sendTime",updated_at AS "updatedAt"`,
-    [enabled, recipients, subject, intro, daysBefore, frequency, sendTime, req.user.id],
+     frequency=EXCLUDED.frequency,send_time=EXCLUDED.send_time,disabled_days=EXCLUDED.disabled_days,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+     RETURNING enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,to_char(send_time,'HH24:MI') AS "sendTime",disabled_days AS "disabledDays",updated_at AS "updatedAt"`,
+    [enabled, recipients, subject, intro, daysBefore, frequency, sendTime, disabledDays, req.user.id],
   );
   res.json(saved);
 }));
@@ -455,12 +458,12 @@ app.get('/api/notifications/cron', asyncRoute(async (req, res) => {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || req.get('authorization') !== `Bearer ${cronSecret}`) return res.sendStatus(401);
   const { rows: [settings] } = await pool.query(`SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,
-    to_char(send_time,'HH24:MI') AS "sendTime",updated_by_user_id AS "updatedByUserId" FROM email_notification_settings WHERE id=true`);
+    to_char(send_time,'HH24:MI') AS "sendTime",disabled_days AS "disabledDays",updated_by_user_id AS "updatedByUserId" FROM email_notification_settings WHERE id=true`);
   if (!settings?.enabled) return res.json({ status: 'disabled' });
   const configuredHour = String(settings.sendTime || '09:00').slice(0, 2);
   if (saoPauloHour() !== configuredHour) return res.json({ status: 'waiting-for-configured-time', sendTime: settings.sendTime || '09:00' });
   const today = saoPauloToday();
-  const { periodKey, waiting } = notificationPeriodKey(today, settings.frequency);
+  const { periodKey, waiting } = notificationPeriodKey(today, settings.frequency, settings.disabledDays || [0, 6]);
   if (waiting) return res.json({ status: waiting });
   const { rows: [claim] } = await pool.query(
     `INSERT INTO email_notification_runs(period_key,status) VALUES($1,'sending') ON CONFLICT(period_key) DO UPDATE
@@ -493,12 +496,18 @@ app.get('/api/notifications/cron', asyncRoute(async (req, res) => {
   }
 }));
 
-function notificationPeriodKey(today, frequency) {
-  if (frequency === 'daily') return { periodKey: `daily:${today}`, waiting: null };
+function notificationPeriodKey(today, frequency, disabledDays = [0, 6]) {
+  const blockedDays = new Set((disabledDays || []).map(Number));
   const date = new Date(`${today}T12:00:00Z`);
   const dayOfWeek = date.getUTCDay();
-  if (dayOfWeek !== 1) return { periodKey: null, waiting: 'waiting-for-weekly-run' };
-  return { periodKey: `weekly:${today}`, waiting: null };
+  if (blockedDays.has(dayOfWeek)) return { periodKey: null, waiting: 'waiting-for-allowed-day' };
+  if (frequency === 'daily') return { periodKey: `daily:${today}`, waiting: null };
+  const weekStart = new Date(date);
+  weekStart.setUTCDate(weekStart.getUTCDate() - ((dayOfWeek + 6) % 7));
+  const firstAllowedDay = [1, 2, 3, 4, 5, 6, 0].find((day) => !blockedDays.has(day));
+  if (dayOfWeek !== firstAllowedDay) return { periodKey: null, waiting: 'waiting-for-weekly-run' };
+  const weekKey = weekStart.toISOString().slice(0, 10);
+  return { periodKey: `weekly:${weekKey}`, waiting: null };
 }
 
 function addDaysIso(isoDate, days) {

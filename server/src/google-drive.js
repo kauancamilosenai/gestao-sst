@@ -514,8 +514,8 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     status.accountEmail = connection?.account_email || null;
     if (req.user?.role === 'admin') {
       const { rows: [settings] } = await pool.query(`SELECT enabled,recipients,subject,intro,days_before AS "daysBefore",frequency,
-        to_char(send_time,'HH24:MI') AS "sendTime",updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true`);
-      status.notifications = settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly', sendTime: '09:00' };
+        to_char(send_time,'HH24:MI') AS "sendTime",disabled_days AS "disabledDays",updated_at AS "updatedAt" FROM email_notification_settings WHERE id=true`);
+      status.notifications = settings || { enabled: false, recipients: [], subject: 'Documentos próximos do vencimento', intro: 'Olá, equipe. Segue o resumo de documentos que precisam de acompanhamento.', daysBefore: 60, frequency: 'weekly', sendTime: '09:00', disabledDays: [0, 6] };
     }
     res.set('Cache-Control', 'no-store');
     res.json(status);

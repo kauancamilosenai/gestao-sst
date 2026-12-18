@@ -168,10 +168,22 @@ CREATE TABLE IF NOT EXISTS email_notification_settings (
   days_before integer NOT NULL DEFAULT 60 CHECK (days_before IN (7, 14, 30, 60, 90)),
   frequency text NOT NULL DEFAULT 'weekly' CHECK (frequency IN ('daily', 'weekly')),
   send_time time NOT NULL DEFAULT TIME '09:00',
+  disabled_days smallint[] NOT NULL DEFAULT ARRAY[0,6]::smallint[] CHECK (disabled_days <@ ARRAY[0,1,2,3,4,5,6]::smallint[]),
   updated_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE email_notification_settings ADD COLUMN IF NOT EXISTS send_time time NOT NULL DEFAULT TIME '09:00';
+ALTER TABLE email_notification_settings ADD COLUMN IF NOT EXISTS disabled_days smallint[] NOT NULL DEFAULT ARRAY[0,6]::smallint[];
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid='email_notification_settings'::regclass AND conname='email_notification_settings_disabled_days_check'
+  ) THEN
+    ALTER TABLE email_notification_settings ADD CONSTRAINT email_notification_settings_disabled_days_check
+      CHECK (disabled_days <@ ARRAY[0,1,2,3,4,5,6]::smallint[]);
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS email_notification_runs (
   period_key text PRIMARY KEY,
