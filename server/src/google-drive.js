@@ -860,11 +860,11 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
     if (type === 'work-count' && (!Number.isInteger(workCount) || workCount < 1 || workCount > 4)) {
       throw Object.assign(new Error('A quantidade de obras deve ser de 1 a 4.'), { status: 400, expose: true });
     }
-    if (type === 'work-folder') {
+    if (type === 'work-folder' || type === 'report-folder') {
       const workIndex = Number(req.body?.workIndex);
       if (!Number.isInteger(workIndex) || workIndex < 1 || workIndex > 4) throw Object.assign(new Error('Selecione uma obra entre 1 e 4.'), { status: 400, expose: true });
     }
-    if (!['ignore', 'work-count', 'work-folder'].includes(type)) throw Object.assign(new Error('Configuração de obra inválida.'), { status: 400, expose: true });
+    if (!['ignore', 'work-count', 'work-folder', 'report-folder'].includes(type)) throw Object.assign(new Error('Configuração de obra inválida.'), { status: 400, expose: true });
     const directory = await getWorksDirectory(await getAccessToken());
     const knownWork = [...directory.folders, ...directory.archivedFolders].some((folder) => folder.id === workFolderId);
     if (!knownWork) throw Object.assign(new Error('Obra inválida para configuração.'), { status: 403, expose: true });
@@ -896,8 +896,9 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
       if (req.body.folderId && (folderId.length > 300 || /[\r\n]/.test(folderId))) throw Object.assign(new Error('Pasta da obra inválida.'), { status: 400, expose: true });
       const folder = folderId ? await assertDriveDescendant(await getAccessToken(), folderId, workFolderId) : null;
       const existing = current?.work_folders || [];
+      const existingWork = existing.find((item) => Number(item.index) === workIndex);
       const workFolders = existing.filter((item) => Number(item.index) !== workIndex);
-      if (folder) workFolders.push({ index: workIndex, folderId: folder.id, folderName: folder.name });
+      if (folder) workFolders.push({ ...existingWork, index: workIndex, folderId: folder.id, folderName: folder.name });
       workFolders.sort((a, b) => Number(a.index) - Number(b.index));
       ({ rows: [work] } = await pool.query(
         `INSERT INTO google_drive_work_folders(work_folder_id,work_count,work_folders,updated_by_user_id,updated_at)
@@ -905,6 +906,29 @@ export function registerGoogleDriveRoutes(app, asyncRoute) {
          work_folders=EXCLUDED.work_folders,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
          RETURNING work_folder_id AS "workFolderId",ignored,work_count AS "workCount",work_folders AS "workFolders"`,
         [workFolderId, currentCount, JSON.stringify(workFolders), req.user.id],
+      ));
+    } else {
+      const workIndex = Number(req.body.workIndex);
+      const folderId = String(req.body.folderId || '');
+      const { rows: [current] } = await pool.query(
+        'SELECT work_count,work_folders FROM google_drive_work_folders WHERE work_folder_id=$1', [workFolderId],
+      );
+      const currentCount = Number(current?.work_count) || 1;
+      if (workIndex > currentCount) throw Object.assign(new Error('Aumente a quantidade de obras antes de configurar a pasta de relatórios.'), { status: 400, expose: true });
+      const workFolders = current?.work_folders || [];
+      const existingWork = workFolders.find((item) => Number(item.index) === workIndex);
+      if (!existingWork?.folderId) throw Object.assign(new Error('Selecione primeiro a pasta raiz desta obra.'), { status: 400, expose: true });
+      if (req.body.folderId && (folderId.length > 300 || /[\r\n]/.test(folderId))) throw Object.assign(new Error('Pasta de relatórios inválida.'), { status: 400, expose: true });
+      const folder = folderId ? await assertDriveDescendant(await getAccessToken(), folderId, existingWork.folderId) : null;
+      const updatedWorkFolders = workFolders.map((item) => Number(item.index) === workIndex
+        ? { ...item, reportFolderId: folder?.id || null, reportFolderName: folder?.name || null }
+        : item);
+      ({ rows: [work] } = await pool.query(
+        `INSERT INTO google_drive_work_folders(work_folder_id,work_count,work_folders,updated_by_user_id,updated_at)
+         VALUES($1,$2,$3::jsonb,$4,now()) ON CONFLICT(work_folder_id) DO UPDATE SET
+         work_folders=EXCLUDED.work_folders,updated_by_user_id=EXCLUDED.updated_by_user_id,updated_at=now()
+         RETURNING work_folder_id AS "workFolderId",ignored,work_count AS "workCount",work_folders AS "workFolders"`,
+        [workFolderId, currentCount, JSON.stringify(updatedWorkFolders), req.user.id],
       ));
     }
     res.json(work);

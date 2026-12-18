@@ -1705,8 +1705,11 @@ function renderWorks() {
   const filtered = visibleFolders.filter((folder) => folder.name.toLocaleLowerCase('pt-BR').includes(driveWorksSearch.toLocaleLowerCase('pt-BR')));
   const isWorkConfigured = (folder) => {
     const count = Math.max(1, Math.min(4, Number(folder.workCount) || 1));
-    const configured = new Set((folder.workFolders || []).filter((item) => item.folderId).map((item) => Number(item.index)));
-    return Array.from({ length: count }, (_, index) => index + 1).every((index) => configured.has(index));
+    const configured = new Map((folder.workFolders || []).map((item) => [Number(item.index), item]));
+    return Array.from({ length: count }, (_, index) => index + 1).every((index) => {
+      const work = configured.get(index);
+      return Boolean(work?.folderId && work?.reportFolderId);
+    });
   };
   const rows = driveWorksError
     ? `<tr><td colspan="4"><div class="no-data"><strong>Não foi possível carregar as obras do Drive</strong><small>${escapeHtml(driveWorksError)}</small><button class="button button-light" type="button" data-action="reload-drive-works">Tentar novamente</button></div></td></tr>`
@@ -1737,14 +1740,14 @@ function renderDriveWorkConfigPage() {
   const workCards = Array.from({ length: Number(driveWorkView.workCount) || 1 }, (_, offset) => {
     const index = offset + 1;
     const selected = driveWorkView.workFolders?.find((item) => Number(item.index) === index);
-    return `<article class="drive-assignment-item drive-work-config"><span>OBRA ${index}</span><strong>${escapeHtml(selected?.folderName || 'Pasta não selecionada')}</strong><div class="section-heading-actions"><button class="button button-light" type="button" data-action="assign-drive-subwork-current-folder" data-index="${index}" ${driveWorkView.loading ? 'disabled' : ''}>Usar pasta atual</button>${selected?.folderId ? `${driveFolderLink(selected.folderId, 'Abrir pasta da obra', 'button button-light')}<button class="text-button danger-text" type="button" data-action="clear-drive-subwork-folder" data-index="${index}">Remover seleção</button>` : ''}</div></article>`;
+    return `<article class="drive-assignment-item drive-work-config"><span>OBRA ${index}</span><strong>${escapeHtml(selected?.folderName || 'Pasta raiz não selecionada')}</strong><div class="section-heading-actions"><button class="button button-light" type="button" data-action="assign-drive-subwork-current-folder" data-index="${index}" ${driveWorkView.loading ? 'disabled' : ''}>Usar pasta atual como raiz</button>${selected?.folderId ? `${driveFolderLink(selected.folderId, 'Abrir pasta raiz', 'button button-light')}<button class="text-button danger-text" type="button" data-action="clear-drive-subwork-folder" data-index="${index}">Remover raiz</button>` : ''}</div><div class="drive-work-report-folder"><span>Pasta de relatórios</span><strong>${escapeHtml(selected?.reportFolderName || (selected?.folderId ? 'Pasta não selecionada' : 'Selecione primeiro a pasta raiz'))}</strong><div class="section-heading-actions"><button class="button button-light" type="button" data-action="assign-drive-report-current-folder" data-index="${index}" ${driveWorkView.loading || !selected?.folderId ? 'disabled' : ''}>Usar pasta atual para relatórios</button>${selected?.reportFolderId ? `${driveFolderLink(selected.reportFolderId, 'Abrir pasta de relatórios', 'button button-light')}<button class="text-button danger-text" type="button" data-action="clear-drive-report-folder" data-index="${index}">Remover seleção</button>` : ''}</div></div></article>`;
   }).join('');
   const entries = (driveWorkView.entries || []).filter((item) => item.mimeType === 'application/vnd.google-apps.folder').sort((a, b) => new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' }).compare(a.name || '', b.name || ''));
   const currentPath = [...driveWorkView.folderTrail.map((item) => item.name), ...(driveWorkView.folderId === driveWorkView.workRootId ? [] : [driveWorkView.folderName])].filter(Boolean).join(' / ');
   const browserContent = driveWorkView.loading ? '<div class="no-data"><strong>Carregando pastas do Drive…</strong></div>'
     : driveWorkView.error ? `<div class="no-data"><strong>Não foi possível carregar as pastas</strong><small>${escapeHtml(driveWorkView.error)}</small><button class="button button-light" type="button" data-action="reload-drive-work-content">Tentar novamente</button></div>`
       : `<div class="record-people">${entries.map((folder) => `<article class="record-person"><div class="record-person-main"><span class="avatar">▰</span><span class="record-person-copy"><strong>${escapeHtml(folder.name || 'Pasta sem nome')}</strong><small>Pasta do Drive · somente consulta</small></span></div><button class="row-access-button full" type="button" data-action="open-drive-work-subfolder" data-id="${escapeHtml(folder.id)}" data-value="${escapeHtml(folder.name || 'Pasta')}">Abrir pasta</button></article>`).join('') || '<div class="no-data"><strong>Nenhuma subpasta encontrada</strong></div>'}</div>`;
-  return `<div class="record-page"><div class="record-toolbar"><button class="button button-light" type="button" data-action="close-drive-work-config">← Voltar para obra</button>${driveFolderLink(driveWorkView.workRootId, '↗ Abrir esta pasta no Drive', 'button button-light')}<span class="pill active">Configuração · administrador e gestor</span></div><section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveWorkView.workName)}</span><div class="record-identity"><span class="eyebrow">CONFIGURAR OBRA</span><h2>${escapeHtml(driveWorkView.workName)}</h2><p>Configure as opções desta obra. As alterações ficam disponíveis para toda a equipe.</p><small class="record-author">O Drive será consultado, sem alterar arquivos.</small></div></section><section class="surface record-section drive-folder-assignment"><div class="section-heading"><div><h2>Quantidade de obras</h2><p>Defina quantas obras estão configuradas nesta pasta.</p></div><span class="pill active">De 1 a 4 obras</span></div><div class="section-tabs drive-work-count" role="group" aria-label="Quantidade de obras nesta pasta">${[1, 2, 3, 4].map((count) => `<button type="button" class="${Number(driveWorkView.workCount) === count ? 'active' : ''}" data-action="set-drive-record-work-count" data-value="${count}" aria-pressed="${Number(driveWorkView.workCount) === count}">${count} ${count === 1 ? 'obra' : 'obras'}</button>`).join('')}</div><p class="settings-note drive-current-path">Pasta atual no Drive: <strong>${escapeHtml(currentPath || driveWorkView.workName)}</strong></p><div class="drive-assignment-grid">${workCards}</div></section><section class="surface record-section"><div class="section-heading"><div><h2>Pastas do Drive</h2><p>Navegue dentro da pasta da obra e escolha a pasta correspondente a cada obra configurada.</p></div>${driveWorkView.folderTrail.length ? '<button class="button button-light" type="button" data-action="back-drive-work-subfolder">← Voltar uma pasta</button>' : ''}</div>${browserContent}</section><section class="surface record-section ignore-company-section"><div><h2>Ignorar obra</h2><p>Quando ativada, a obra fica na aba “Ignoradas” e deixa de aparecer entre as obras ligadas ou desligadas.</p></div>${renderIgnoreWorkSwitch(driveWorkView.ignored)}</section></div>`;
+  return `<div class="record-page"><div class="record-toolbar"><button class="button button-light" type="button" data-action="close-drive-work-config">← Voltar para obra</button>${driveFolderLink(driveWorkView.workRootId, '↗ Abrir esta pasta no Drive', 'button button-light')}<span class="pill active">Configuração · administrador e gestor</span></div><section class="surface record-hero"><span class="company-avatar record-avatar">${initials(driveWorkView.workName)}</span><div class="record-identity"><span class="eyebrow">CONFIGURAR OBRA</span><h2>${escapeHtml(driveWorkView.workName)}</h2><p>Configure as opções desta obra. As alterações ficam disponíveis para toda a equipe.</p><small class="record-author">O Drive será consultado, sem alterar arquivos.</small></div></section><section class="surface record-section drive-folder-assignment"><div class="section-heading"><div><h2>Quantidade de obras</h2><p>Defina quantas obras estão configuradas nesta pasta.</p></div><span class="pill active">De 1 a 4 obras</span></div><div class="section-tabs drive-work-count" role="group" aria-label="Quantidade de obras nesta pasta">${[1, 2, 3, 4].map((count) => `<button type="button" class="${Number(driveWorkView.workCount) === count ? 'active' : ''}" data-action="set-drive-record-work-count" data-value="${count}" aria-pressed="${Number(driveWorkView.workCount) === count}">${count} ${count === 1 ? 'obra' : 'obras'}</button>`).join('')}</div><p class="settings-note drive-current-path">Pasta atual no Drive: <strong>${escapeHtml(currentPath || driveWorkView.workName)}</strong></p><div class="drive-assignment-grid">${workCards}</div></section><section class="surface record-section"><div class="section-heading"><div><h2>Pastas do Drive</h2><p>Selecione a pasta raiz e, depois, navegue dentro dela até a pasta de relatórios.</p></div>${driveWorkView.folderTrail.length ? '<button class="button button-light" type="button" data-action="back-drive-work-subfolder">← Voltar uma pasta</button>' : ''}</div>${browserContent}</section><section class="surface record-section ignore-company-section"><div><h2>Ignorar obra</h2><p>Quando ativada, a obra fica na aba “Ignoradas” e deixa de aparecer entre as obras ligadas ou desligadas.</p></div>${renderIgnoreWorkSwitch(driveWorkView.ignored)}</section></div>`;
 }
 
 async function loadDriveWorkContents(folderId = driveWorkView.folderId) {
@@ -2406,6 +2409,12 @@ document.addEventListener('click', (event) => {
   else if (action === 'clear-drive-subwork-folder' && canManageRecords) {
     void saveDriveSubworkFolder(Number(button.dataset.index), null);
   }
+  else if (action === 'assign-drive-report-current-folder' && canManageRecords) {
+    void saveDriveReportFolder(Number(button.dataset.index), driveWorkView.folderId);
+  }
+  else if (action === 'clear-drive-report-folder' && canManageRecords) {
+    void saveDriveReportFolder(Number(button.dataset.index), null);
+  }
   else if (action === 'close-drive-work-config' && canManageRecords) {
     page = 'drive-work-detail';
     render();
@@ -2993,6 +3002,25 @@ async function saveDriveSubworkFolder(workIndex, folderId) {
     }
     render();
     showToast(folderId ? `Pasta selecionada para a Obra ${workIndex}.` : `Pasta removida da Obra ${workIndex}.`);
+  } catch (error) {
+    reportApiError(error);
+  }
+}
+
+async function saveDriveReportFolder(workIndex, folderId) {
+  if (!canManageRecords || !Number.isInteger(workIndex) || workIndex < 1 || workIndex > 4) return;
+  try {
+    const result = await apiRequest('/drive/work-folders', {
+      method: 'PUT', body: { workFolderId: driveWorkView.workRootId, type: 'report-folder', workIndex, folderId },
+    });
+    driveWorkView.workFolders = Array.isArray(result.workFolders) ? result.workFolders : [];
+    for (const key of ['folders', 'archivedFolders']) {
+      driveWorksDirectory[key] = (driveWorksDirectory[key] || []).map((work) => work.id === driveWorkView.workRootId
+        ? { ...work, workFolders: driveWorkView.workFolders, workCount: Number(result.workCount) || work.workCount || 1 }
+        : work);
+    }
+    render();
+    showToast(folderId ? `Pasta de relatórios selecionada para a Obra ${workIndex}.` : `Pasta de relatórios removida da Obra ${workIndex}.`);
   } catch (error) {
     reportApiError(error);
   }
