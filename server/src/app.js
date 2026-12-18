@@ -151,7 +151,7 @@ app.post('/api/employees', requireRole('admin', 'manager'), asyncRoute(async (re
 
 app.get('/api/inspection-reports', asyncRoute(async (_req, res) => {
   const { rows } = await pool.query(`SELECT r.id,r.title,r.contractor_id AS "contractorId",c.name AS "contractorName",
-    r.work_name AS "workName",r.work_folder_id AS "workFolderId",r.location,r.inspected_on AS "inspectedOn",to_char(r.start_time,'HH24:MI') AS "startTime",r.description,r.observations,
+    r.work_name AS "workName",r.work_folder_id AS "workFolderId",r.sub_work_name AS "subWorkName",r.sub_work_folder_id AS "subWorkFolderId",r.location,r.inspected_on AS "inspectedOn",to_char(r.start_time,'HH24:MI') AS "startTime",r.description,r.observations,
     r.responsible_name AS "responsibleName",r.created_at AS "createdAt"
     FROM inspection_reports r LEFT JOIN contractors c ON c.id=r.contractor_id
     ORDER BY r.inspected_on DESC,r.start_time DESC,r.created_at DESC LIMIT 500`);
@@ -162,6 +162,7 @@ app.get('/api/inspection-reports', asyncRoute(async (_req, res) => {
 app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
   const title = String(req.body?.title || '').trim();
   const workFolderId = String(req.body?.workFolderId || '').trim();
+  const requestedSubWorkIndex = req.body?.subWorkIndex ? Number(req.body.subWorkIndex) : null;
   const responsibleName = String(req.body?.responsibleName || '').trim();
   const location = String(req.body?.location || '').trim();
   const inspectedOn = String(req.body?.inspectedOn || '');
@@ -181,15 +182,25 @@ app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
   if (observations.length > 10000) throw bad('As observações devem ter até 10.000 caracteres.');
   const selectedWork = await findActiveDriveWork(workFolderId);
   if (!selectedWork) throw bad('A obra selecionada não está entre as obras ligadas do Drive. Atualize a lista e tente novamente.');
+  const { rows: [workConfiguration] } = await pool.query(
+    'SELECT work_count AS "workCount",work_folders AS "workFolders" FROM google_drive_work_folders WHERE work_folder_id=$1', [workFolderId],
+  );
+  const workCount = Math.max(1, Number(workConfiguration?.workCount) || 1);
+  const subWorkIndex = workCount === 1 ? 1 : requestedSubWorkIndex;
+  if (!Number.isInteger(subWorkIndex) || subWorkIndex < 1 || subWorkIndex > workCount) throw bad('Selecione qual obra dentro da pasta será inspecionada.');
+  const selectedSubWork = (workConfiguration?.workFolders || []).find((item) => Number(item.index) === subWorkIndex);
+  if (!selectedSubWork?.folderId) throw bad(`A pasta da Obra ${subWorkIndex} ainda não foi configurada. Peça a um administrador ou gestor para configurar essa obra.`);
+  const subWorkName = String(selectedSubWork.folderName || `Obra ${subWorkIndex}`);
+  const subWorkFolderId = String(selectedSubWork.folderId);
   const workName = selectedWork.name;
   const row = await withTransaction(async (client) => {
     const { rows: [report] } = await client.query(`INSERT INTO inspection_reports
-      (title,work_name,work_folder_id,location,inspected_on,start_time,description,observations,responsible_name,created_by_user_id)
-      VALUES($1,$2,$3,$4,$5,$6::time,$7,$8,$9,$10)
-      RETURNING id,title,work_name AS "workName",work_folder_id AS "workFolderId",location,inspected_on AS "inspectedOn",
+      (title,work_name,work_folder_id,sub_work_name,sub_work_folder_id,location,inspected_on,start_time,description,observations,responsible_name,created_by_user_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8::time,$9,$10,$11,$12)
+      RETURNING id,title,work_name AS "workName",work_folder_id AS "workFolderId",sub_work_name AS "subWorkName",sub_work_folder_id AS "subWorkFolderId",location,inspected_on AS "inspectedOn",
         to_char(start_time,'HH24:MI') AS "startTime",description,observations,responsible_name AS "responsibleName",created_at AS "createdAt"`,
-    [title, workName, workFolderId, location, inspectedOn, startTime, description, observations, responsibleName, req.user.id]);
-    await audit(client, req.user, 'inspection_report', report.id, 'created', { title, workName, workFolderId, location, inspectedOn, startTime, responsibleName });
+    [title, workName, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, description, observations, responsibleName, req.user.id]);
+    await audit(client, req.user, 'inspection_report', report.id, 'created', { title, workName, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, responsibleName });
     return report;
   });
   res.status(201).json(row);
