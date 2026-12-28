@@ -253,6 +253,18 @@ app.patch('/api/inspection-reports/:id', asyncRoute(async (req, res) => {
   res.json(result);
 }));
 
+app.delete('/api/inspection-reports/:id', asyncRoute(async (req, res) => {
+  const result = await withTransaction(async (client) => {
+    const { rows: [report] } = await client.query('SELECT id,title FROM inspection_reports WHERE id=$1 FOR UPDATE', [req.params.id]);
+    if (!report) return null;
+    await audit(client, req.user, 'inspection_report', report.id, 'deleted', { title: report.title });
+    await client.query('DELETE FROM inspection_reports WHERE id=$1', [report.id]);
+    return { id: report.id };
+  });
+  if (!result) return res.status(404).json({ error: 'Relatório de inspeção não encontrado.' });
+  res.json(result);
+}));
+
 app.delete('/api/employees/:id', requireRole('admin'), asyncRoute(async (req, res) => {
   const result = await withTransaction(async (client) => {
     const { rows: [employee] } = await client.query('SELECT id,full_name FROM employees WHERE id=$1 FOR UPDATE', [req.params.id]);
