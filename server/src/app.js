@@ -549,8 +549,9 @@ function saoPauloClock() {
 function isNotificationTimeDue(sendTime) {
   const [targetHour, targetMinute] = String(sendTime || '09:00').slice(0, 5).split(':').map(Number);
   const current = saoPauloClock();
-  const elapsedMinutes = (current.hour * 60 + current.minute - (targetHour * 60 + targetMinute) + 1440) % 1440;
-  return elapsedMinutes < 30;
+  // Vercel Schedules can start late. Once the configured time has passed,
+  // let any later run today send; the period key below prevents duplicates.
+  return current.hour * 60 + current.minute >= targetHour * 60 + targetMinute;
 }
 
 const runNotificationCron = asyncRoute(async (req, res) => {
@@ -605,9 +606,9 @@ function notificationPeriodKey(today, frequency, disabledDays = [0, 6]) {
   if (frequency === 'daily') return { periodKey: `daily:${today}`, waiting: null };
   const weekStart = new Date(date);
   weekStart.setUTCDate(weekStart.getUTCDate() - ((dayOfWeek + 6) % 7));
-  const firstAllowedDay = [1, 2, 3, 4, 5, 6, 0].find((day) => !blockedDays.has(day));
-  if (dayOfWeek !== firstAllowedDay) return { periodKey: null, waiting: 'waiting-for-weekly-run' };
   const weekKey = weekStart.toISOString().slice(0, 10);
+  // If the scheduler misses the first eligible weekday, send on the next
+  // eligible day of this week instead of silently losing the weekly summary.
   return { periodKey: `weekly:${weekKey}`, waiting: null };
 }
 
