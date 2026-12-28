@@ -23,6 +23,14 @@ const requireRole = (...roles) => (req, res, next) => {
 const audit = (client, actor, type, id, action, details = {}) => client.query(
   'INSERT INTO audit_log(entity_type,entity_id,action,details,actor_user_id,actor_name) VALUES($1,$2,$3,$4,$5,$6)',
   [type, id, action, details, actor.id, actor.full_name]);
+const normalizeInspectionStages = (input) => {
+  if (input === undefined) throw bad('Selecione pelo menos uma etapa em andamento.');
+  if (!Array.isArray(input) || input.length > 20) throw bad('Selecione até 20 etapas da obra.');
+  const stages = [...new Set(input.map((stage) => String(stage || '').trim()).filter(Boolean))];
+  if (!stages.length) throw bad('Selecione pelo menos uma etapa em andamento.');
+  if (stages.some((stage) => stage.length > 100 || /[\r\n]/.test(stage))) throw bad('Cada etapa deve ter até 100 caracteres em uma única linha.');
+  return stages;
+};
 
 let vercelInitialization;
 if (process.env.VERCEL) {
@@ -152,7 +160,7 @@ app.post('/api/employees', requireRole('admin', 'manager'), asyncRoute(async (re
 app.get('/api/inspection-reports', asyncRoute(async (_req, res) => {
   const { rows } = await pool.query(`SELECT r.id,r.title,r.contractor_id AS "contractorId",c.name AS "contractorName",
     r.work_name AS "workName",r.work_folder_id AS "workFolderId",r.sub_work_name AS "subWorkName",r.sub_work_folder_id AS "subWorkFolderId",r.location,r.inspected_on AS "inspectedOn",to_char(r.start_time,'HH24:MI') AS "startTime",r.description,r.observations,
-    r.responsible_name AS "responsibleName",r.created_at AS "createdAt"
+    r.responsible_name AS "responsibleName",r.stages,r.created_at AS "createdAt"
     FROM inspection_reports r LEFT JOIN contractors c ON c.id=r.contractor_id
     ORDER BY r.inspected_on DESC,r.start_time DESC,r.created_at DESC LIMIT 500`);
   res.set('Cache-Control', 'no-store');
@@ -169,6 +177,7 @@ app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
   const startTime = String(req.body?.startTime || '');
   const description = String(req.body?.description || '').trim();
   const observations = String(req.body?.observations || '').trim();
+  const stages = normalizeInspectionStages(req.body?.stages);
   if (!title || title.length > 160) throw bad('Informe um título de até 160 caracteres.');
   if (!responsibleName || responsibleName.length > 160) throw bad('Informe o técnico responsável (até 160 caracteres).');
   if (!workFolderId || workFolderId.length > 300 || /[\r\n]/.test(workFolderId)) throw bad('Selecione uma obra ligada no Drive.');
@@ -195,12 +204,12 @@ app.post('/api/inspection-reports', asyncRoute(async (req, res) => {
   const workName = selectedWork.name;
   const row = await withTransaction(async (client) => {
     const { rows: [report] } = await client.query(`INSERT INTO inspection_reports
-      (title,work_name,work_folder_id,sub_work_name,sub_work_folder_id,location,inspected_on,start_time,description,observations,responsible_name,created_by_user_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8::time,$9,$10,$11,$12)
+      (title,work_name,work_folder_id,sub_work_name,sub_work_folder_id,location,inspected_on,start_time,description,observations,responsible_name,stages,created_by_user_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8::time,$9,$10,$11,$12,$13)
       RETURNING id,title,work_name AS "workName",work_folder_id AS "workFolderId",sub_work_name AS "subWorkName",sub_work_folder_id AS "subWorkFolderId",location,inspected_on AS "inspectedOn",
-        to_char(start_time,'HH24:MI') AS "startTime",description,observations,responsible_name AS "responsibleName",created_at AS "createdAt"`,
-    [title, workName, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, description, observations, responsibleName, req.user.id]);
-    await audit(client, req.user, 'inspection_report', report.id, 'created', { title, workName, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, responsibleName });
+        to_char(start_time,'HH24:MI') AS "startTime",description,observations,responsible_name AS "responsibleName",stages,created_at AS "createdAt"`,
+    [title, workName, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, description, observations, responsibleName, stages, req.user.id]);
+    await audit(client, req.user, 'inspection_report', report.id, 'created', { title, workName, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, responsibleName, stages });
     return report;
   });
   res.status(201).json(row);
@@ -216,6 +225,7 @@ app.patch('/api/inspection-reports/:id', asyncRoute(async (req, res) => {
   const startTime = String(req.body?.startTime || '');
   const description = String(req.body?.description || '').trim();
   const observations = String(req.body?.observations || '').trim();
+  const stages = normalizeInspectionStages(req.body?.stages);
   if (!title || title.length > 160) throw bad('Informe um título de até 160 caracteres.');
   if (!responsibleName || responsibleName.length > 160) throw bad('Informe o técnico responsável (até 160 caracteres).');
   if (!workFolderId || workFolderId.length > 300 || /[\r\n]/.test(workFolderId)) throw bad('Selecione uma obra ligada no Drive.');
@@ -240,13 +250,13 @@ app.patch('/api/inspection-reports/:id', asyncRoute(async (req, res) => {
   const result = await withTransaction(async (client) => {
     const { rows: [report] } = await client.query(`UPDATE inspection_reports SET
       title=$2,work_name=$3,work_folder_id=$4,sub_work_name=$5,sub_work_folder_id=$6,location=$7,inspected_on=$8,start_time=$9::time,
-      description=$10,observations=$11,responsible_name=$12,updated_at=now()
+      description=$10,observations=$11,responsible_name=$12,stages=$13,updated_at=now()
       WHERE id=$1
       RETURNING id,title,work_name AS "workName",work_folder_id AS "workFolderId",sub_work_name AS "subWorkName",sub_work_folder_id AS "subWorkFolderId",location,inspected_on AS "inspectedOn",
-        to_char(start_time,'HH24:MI') AS "startTime",description,observations,responsible_name AS "responsibleName",created_at AS "createdAt"`,
-    [req.params.id, title, selectedWork.name, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, description, observations, responsibleName]);
+        to_char(start_time,'HH24:MI') AS "startTime",description,observations,responsible_name AS "responsibleName",stages,created_at AS "createdAt"`,
+    [req.params.id, title, selectedWork.name, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, description, observations, responsibleName, stages]);
     if (!report) return null;
-    await audit(client, req.user, 'inspection_report', report.id, 'updated', { title, workName: selectedWork.name, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, responsibleName });
+    await audit(client, req.user, 'inspection_report', report.id, 'updated', { title, workName: selectedWork.name, workFolderId, subWorkName, subWorkFolderId, location, inspectedOn, startTime, responsibleName, stages });
     return report;
   });
   if (!result) return res.status(404).json({ error: 'Relatório de inspeção não encontrado.' });

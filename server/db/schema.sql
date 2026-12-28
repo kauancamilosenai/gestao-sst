@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS inspection_reports (
   description text NOT NULL,
   observations text NOT NULL DEFAULT '',
   responsible_name text NOT NULL,
+  stages text[] NOT NULL DEFAULT '{}',
   created_by_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -94,6 +95,7 @@ ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS work_folder_id text;
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS sub_work_name text NOT NULL DEFAULT '';
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS sub_work_folder_id text;
 ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS location text NOT NULL DEFAULT '';
+ALTER TABLE inspection_reports ADD COLUMN IF NOT EXISTS stages text[] NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS inspection_reports_date_idx ON inspection_reports(inspected_on DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS inspection_reports_contractor_idx ON inspection_reports(contractor_id, inspected_on DESC);
 CREATE INDEX IF NOT EXISTS inspection_reports_work_idx ON inspection_reports(work_folder_id, inspected_on DESC);
